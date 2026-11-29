@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from bikeflow.contracts.analyze_raw import DataQuality, Distributions, GeneralStatistics, TripAnomalies
 from bikeflow.storage.models import RunStatus, StepStatus, StepType, Trigger
+from bikeflow.contracts.analyze_features import ColumnDistribution, Correlation
 
 
 class _Dto(BaseModel):
@@ -191,6 +192,14 @@ class AnalyzeFeaturesStepDto(StepDto):
     """Statistics of the train-ready dataset for the UI: feature distributions, correlations."""
 
     step_type: Literal[StepType.ANALYZE_FEATURES] = StepType.ANALYZE_FEATURES
+
+    dataset_rows: int | None = None
+    feature_columns: tuple[str, ...] | None = None
+    target_columns: tuple[str, ...] | None = None
+
+    feature_distributions: tuple[ColumnDistribution, ...] | None = None
+    target_distributions: tuple[ColumnDistribution, ...] | None = None
+    correlations: tuple[Correlation, ...] | None = None
 
 
 class TrainStepDto(StepDto):

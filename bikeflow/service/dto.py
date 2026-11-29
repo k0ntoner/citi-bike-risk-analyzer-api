@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bikeflow.contracts.analyze_raw import DataQuality, Distributions, GeneralStatistics, TripAnomalies
 from bikeflow.storage.models import RunStatus, StepStatus, StepType, Trigger
 
 
@@ -60,8 +61,13 @@ class IngestedFileDto(_Dto):
         month: Month of the trips, as its first day.
         source_url: URL the file was downloaded from.
         etag: ETag of the source file at download time (content version).
-        size: Size of the file in bytes.
+        size: Size of the stored file in bytes.
         downloaded_at: When the download finished.
+        scanned_trips: For a file extracted from the New York City file: how
+            many trips that file had. None for a file stored as is.
+        kept_trips: For an extracted file: how many trips end in our network
+            and were stored. None for a file stored as is.
+        cached: Taken from the INGEST cache, not downloaded in this run.
     """
 
     key: str
@@ -70,6 +76,9 @@ class IngestedFileDto(_Dto):
     etag: str
     size: int
     downloaded_at: datetime
+    scanned_trips: int | None = None
+    kept_trips: int | None = None
+    cached: bool = False
 
 
 class IngestStepDto(StepDto):
@@ -88,15 +97,94 @@ class IngestStepDto(StepDto):
 
 
 class AnalyzeRawStepDto(StepDto):
-    """Statistics of the raw trip dataset for the UI: anomalies, stations, distributions."""
+    """Statistics of the raw trip dataset for the UI: anomalies, stations, distributions.
+
+    The groups are the ones of ``AnalyzeRawResult``; all are None until the
+    step completes. The per-station table is large, so it is stored as a file
+    and only its key is kept here.
+
+    Attributes:
+        general_statistics: Trips, period and stations of the dataset;
+            ``period_start`` and ``period_end`` are timezone-aware UTC.
+        data_quality: Missing values, duplicates, invalid records.
+        trip_anomalies: Long rides, short round trips, wrong durations.
+        distributions: Trips by bike type, rider type, hour, weekday, month.
+        total_stations: Station ids found in the trips, ours and outside the network.
+        stations_key: Path of the station table (CSV) relative to the data
+            root; served by ``GET /runs/{id}/analyze-raw/stations``.
+    """
 
     step_type: Literal[StepType.ANALYZE_RAW] = StepType.ANALYZE_RAW
+    general_statistics: GeneralStatistics | None = None
+    data_quality: DataQuality | None = None
+    trip_anomalies: TripAnomalies | None = None
+    distributions: Distributions | None = None
+    total_stations: int | None = None
+    stations_key: str | None = None
+
+
+class StationActivityDto(_Dto):
+    """One row of the station table of ANALYZE_RAW, as served to the UI.
+
+    Attributes:
+        station_id: Station id as in the trips.
+        station_name: First name found for the id.
+        departures: Trips that started at the station.
+        arrivals: Trips that ended at the station.
+        in_network: Whether the station is ours (Jersey City / Hoboken), not a
+            New York station that only appears as a trip end or start.
+    """
+
+    station_id: str
+    station_name: str | None
+    departures: int
+    arrivals: int
+    in_network: bool
 
 
 class ProcessStepDto(StepDto):
-    """Cleaning and aggregation into the training dataset."""
+    """Cleaning and aggregation into the training dataset.
+
+    The dataset itself (station × hour, ~1 million rows) is stored as a Parquet
+    file; here are its key and a summary. All fields are None until the step
+    completes.
+
+    Attributes:
+        dataset_key: Path of the dataset (Parquet) relative to the data root.
+        rows: Station-hour rows in the dataset.
+        stations: Stations in the dataset (ours only, no New York ids).
+        period_start: First hour of the dataset, timezone-aware UTC.
+        period_end: Last hour of the dataset, timezone-aware UTC.
+        feature_columns: Model inputs, as ``ProcessResult.feature_columns``.
+        target_columns: What the model predicts: departures and arrivals.
+        dropped_rows: Removed trip rows by reason (duplicates, DST, ...).
+        weather_excluded_station_hours: Rows removed for missing weather.
+        loaded_months: Months of the INGEST files the dataset is built from.
+        departure_buffer_hours: Hours cut off at the end of the window.
+        weather_latitude: Latitude of the weather point used for all stations.
+        weather_longitude: Longitude of the weather point.
+        station_activity_assumption: How PROCESS decides when a station existed.
+        coverage_policy: How PROCESS limits the hours it trusts.
+        holiday_calendar: Which holidays ``is_holiday`` marks.
+    """
 
     step_type: Literal[StepType.PROCESS] = StepType.PROCESS
+    dataset_key: str | None = None
+    rows: int | None = None
+    stations: int | None = None
+    period_start: datetime | None = None
+    period_end: datetime | None = None
+    feature_columns: tuple[str, ...] | None = None
+    target_columns: tuple[str, ...] | None = None
+    dropped_rows: dict[str, int] | None = None
+    weather_excluded_station_hours: int | None = None
+    loaded_months: tuple[date, ...] | None = None
+    departure_buffer_hours: int | None = None
+    weather_latitude: float | None = None
+    weather_longitude: float | None = None
+    station_activity_assumption: str | None = None
+    coverage_policy: str | None = None
+    holiday_calendar: str | None = None
 
 
 class AnalyzeFeaturesStepDto(StepDto):

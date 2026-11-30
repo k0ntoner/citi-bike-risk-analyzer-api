@@ -56,6 +56,18 @@ For every target variable, calculate:
 - 25th, 50th and 75th percentiles;
 - number and fraction of zero values.
 
+For integer count targets such as departures and arrivals, use discrete
+histogram buckets:
+
+- 0, 1, 2, ..., 9;
+- 10+ for all values greater than or equal to 10.
+
+Each bucket must be present even if its count is zero.
+The histogram must account for all target observations.
+
+This representation preserves the exact distribution of low-demand
+observations, which are common in the station-hour dataset.
+
 ### Feature distributions
 
 Generate distributions for every feature.
@@ -73,6 +85,22 @@ Numerical histograms are used for weather features.
 
 The step must preserve all categories and station identifiers
 present in the input dataset.
+
+For every categorical feature, also calculate the mean of each target
+variable for every category.
+
+Each category target mean includes:
+
+- category value;
+- number of observations in the category;
+- mean value of every target column.
+
+This allows the UI to display average departures and arrivals by station,
+hour, weekday, month, weekend status and holiday status.
+
+The sample count must be provided alongside each mean so that differences
+in the number of observations between categories remain visible.
+
 
 ### Correlations
 

@@ -8,6 +8,7 @@ from bikeflow.contracts.analyze_features import (
     AnalyzeFeaturesInput,
     AnalyzeFeaturesResult,
     CategoryCount,
+    CategoryTargetMean,
     ColumnDistribution,
     Correlation,
     DistributionBin,
@@ -25,6 +26,7 @@ _CATEGORICAL_FEATURES = {
 }
 
 _DEFAULT_HISTOGRAM_BINS = 20
+_COUNT_HISTOGRAM_TAIL_FROM = 10
 
 
 class AnalyzeFeaturesService:
@@ -39,12 +41,20 @@ class AnalyzeFeaturesService:
         dataset = step_input.dataset
 
         feature_distributions = tuple(
-            _build_distribution(dataset, column)
+            _build_distribution(
+                dataset=dataset,
+                column=column,
+                target_columns=step_input.target_columns,
+            )
             for column in step_input.feature_columns
         )
 
         target_distributions = tuple(
-            _build_distribution(dataset, column)
+            _build_distribution(
+                dataset=dataset,
+                column=column,
+                is_target=True,
+            )
             for column in step_input.target_columns
         )
 
@@ -69,6 +79,8 @@ class AnalyzeFeaturesService:
 def _build_distribution(
     dataset: pd.DataFrame,
     column: str,
+    target_columns: tuple[str, ...] = (),
+    is_target: bool = False,
     bins: int = _DEFAULT_HISTOGRAM_BINS,
 ) -> ColumnDistribution:
     """Build a categorical or numerical distribution for one column."""
@@ -82,36 +94,80 @@ def _build_distribution(
     )
 
     if is_categorical:
-        return _build_categorical_distribution(column, values)
+        return _build_categorical_distribution(
+            dataset=dataset,
+            column=column,
+            target_columns=target_columns,
+        )
 
-    return _build_numeric_distribution(column, values, bins)
+    return _build_numeric_distribution(
+        column=column,
+        values=values,
+        bins=bins,
+        discrete_count=is_target,
+    )
 
 
 def _build_categorical_distribution(
+    dataset: pd.DataFrame,
     column: str,
-    values: pd.Series,
+    target_columns: tuple[str, ...],
 ) -> ColumnDistribution:
-    """Count occurrences of each categorical value."""
+    """Count categories and calculate mean target values for each category."""
 
-    counts = values.astype("string").value_counts(dropna=False)
+    category_values = dataset[column].astype("string")
+
+    counts = category_values.value_counts(dropna=False)
+
+    # Group the original dataset by the string representation of the category.
+    # This does not modify the input DataFrame.
+    grouped = dataset.groupby(
+        category_values,
+        sort=False,
+        dropna=False,
+    )
+
+    target_means_by_category = (
+        grouped[list(target_columns)].mean()
+        if target_columns
+        else pd.DataFrame()
+    )
+
+    ordered_values = sorted(
+        counts.index,
+        key=lambda value: (-int(counts[value]), str(value)),
+    )
 
     categories = tuple(
         CategoryCount(
             value=str(value),
-            count=int(count),
+            count=int(counts[value]),
         )
-        for value, count in sorted(
-            counts.items(),
-            key=lambda item: (-int(item[1]), str(item[0])),
+        for value in ordered_values
+    )
+
+    category_target_means = tuple(
+        CategoryTargetMean(
+            value=str(value),
+            sample_count=int(counts[value]),
+            target_means=tuple(
+                (
+                    target_column,
+                    float(target_means_by_category.loc[value, target_column]),
+                )
+                for target_column in target_columns
+            ),
         )
+        for value in ordered_values
     )
 
     return ColumnDistribution(
         column=column,
         kind="categorical",
-        count=len(values),
-        unique_values=int(values.nunique(dropna=False)),
+        count=len(category_values),
+        unique_values=int(category_values.nunique(dropna=False)),
         categories=categories,
+        category_target_means=category_target_means,
     )
 
 
@@ -119,6 +175,7 @@ def _build_numeric_distribution(
     column: str,
     values: pd.Series,
     bins: int,
+    discrete_count: bool = False,
 ) -> ColumnDistribution:
     """Build a histogram and descriptive statistics for numeric values."""
 
@@ -133,23 +190,29 @@ def _build_numeric_distribution(
             unique_values=0,
         )
 
-    # Histogram intervals. pd.cut also handles a constant-valued column.
-    intervals = pd.cut(
-        known,
-        bins=bins,
-        include_lowest=True,
-    )
-
-    interval_counts = intervals.value_counts(sort=False)
-
-    histogram = tuple(
-        DistributionBin(
-            lower_bound=float(interval.left),
-            upper_bound=float(interval.right),
-            count=int(count),
+    if discrete_count:
+        histogram = _build_count_histogram(
+            known,
+            tail_from=_COUNT_HISTOGRAM_TAIL_FROM,
         )
-        for interval, count in interval_counts.items()
-    )
+    else:
+        intervals = pd.cut(
+            known,
+            bins=bins,
+            include_lowest=True,
+        )
+
+        interval_counts = intervals.value_counts(sort=False)
+
+        histogram = tuple(
+            DistributionBin(
+                label=str(interval),
+                lower_bound=float(interval.left),
+                upper_bound=float(interval.right),
+                count=int(count),
+            )
+            for interval, count in interval_counts.items()
+        )
 
     std_value = known.std()
 
@@ -174,6 +237,36 @@ def _build_numeric_distribution(
         bins=histogram,
         summary=summary,
     )
+
+
+def _build_count_histogram(
+    values: pd.Series,
+    tail_from: int = _COUNT_HISTOGRAM_TAIL_FROM,
+) -> tuple[DistributionBin, ...]:
+    """Build exact integer buckets and one aggregated upper-tail bucket."""
+
+    counts = values.value_counts()
+
+    result = [
+        DistributionBin(
+            label=str(value),
+            lower_bound=float(value),
+            upper_bound=float(value + 1),
+            count=int(counts.get(value, 0)),
+        )
+        for value in range(tail_from)
+    ]
+
+    result.append(
+        DistributionBin(
+            label=f"{tail_from}+",
+            lower_bound=float(tail_from),
+            upper_bound=None,
+            count=int(values.ge(tail_from).sum()),
+        )
+    )
+
+    return tuple(result)
 
 
 def _calculate_correlations(
@@ -235,7 +328,10 @@ def _calculate_correlations(
 
                 # Correlation is undefined if either column is constant.
                 if left_std > 0 and right_std > 0:
-                    value = pair["left"].corr(pair["right"], method="pearson")
+                    value = pair["left"].corr(
+                        pair["right"],
+                        method="pearson",
+                    )
 
                     if pd.notna(value) and math.isfinite(float(value)):
                         coefficient = float(value)
@@ -250,31 +346,3 @@ def _calculate_correlations(
             )
 
     return result
-
-def _build_count_histogram(
-    values: pd.Series,
-    tail_from: int = 10,
-) -> tuple[DistributionBin, ...]:
-
-    counts = values.value_counts()
-
-    result = []
-
-    for value in range(tail_from):
-        result.append(
-            DistributionBin(
-                lower_bound=float(value),
-                upper_bound=float(value + 1),
-                count=int(counts.get(value, 0)),
-            )
-        )
-
-    result.append(
-        DistributionBin(
-            lower_bound=float(tail_from),
-            upper_bound=float("inf"),
-            count=int(counts[counts.index >= tail_from].sum()),
-        )
-    )
-
-    return tuple(result)

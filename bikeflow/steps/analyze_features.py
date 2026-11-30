@@ -250,3 +250,31 @@ def _calculate_correlations(
             )
 
     return result
+
+def _build_count_histogram(
+    values: pd.Series,
+    tail_from: int = 10,
+) -> tuple[DistributionBin, ...]:
+
+    counts = values.value_counts()
+
+    result = []
+
+    for value in range(tail_from):
+        result.append(
+            DistributionBin(
+                lower_bound=float(value),
+                upper_bound=float(value + 1),
+                count=int(counts.get(value, 0)),
+            )
+        )
+
+    result.append(
+        DistributionBin(
+            lower_bound=float(tail_from),
+            upper_bound=float("inf"),
+            count=int(counts[counts.index >= tail_from].sum()),
+        )
+    )
+
+    return tuple(result)

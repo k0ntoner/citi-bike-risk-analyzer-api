@@ -98,8 +98,9 @@ class CategoryCount:
 class DistributionBin:
     """One interval of a numerical distribution histogram."""
 
+    label: str
     lower_bound: float
-    upper_bound: float
+    upper_bound: float | None
     count: int
 
 
@@ -118,6 +119,13 @@ class NumericSummary:
     zero_count: int
     zero_fraction: float
 
+@dataclass(frozen=True)
+class CategoryTargetMean:
+    """Mean target values for one categorical value."""
+
+    value: str
+    sample_count: int
+    target_means: tuple[tuple[str, float], ...]
 
 @dataclass(frozen=True)
 class ColumnDistribution:
@@ -128,6 +136,7 @@ class ColumnDistribution:
     count: int
     unique_values: int
     categories: tuple[CategoryCount, ...] = ()
+    category_target_means: tuple[CategoryTargetMean, ...] = ()
     bins: tuple[DistributionBin, ...] = ()
     summary: NumericSummary | None = None
 

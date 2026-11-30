@@ -126,3 +126,11 @@ The step must never return HTML.
 - Do not introduce exact-date features or recent-trip lags.
 - Use only the feature and target manifests provided by PROCESS.
 - Keep the step independent of storage, service and configuration layers.
+
+## Interpretation limitations
+
+Pearson correlations are calculated across all station-hour observations. The resulting coefficients represent overall linear relationships and may be affected by differences between stations, time-of-day patterns, weekdays, and seasonal effects.
+
+A weak correlation does not necessarily mean that a feature has no influence on bike demand. Its relationship with the target may be nonlinear, conditional on other features, or masked by the combined station-hour structure of the dataset.
+
+Correlation coefficients should therefore be used for exploratory analysis only, not as a standalone measure of feature importance or evidence of causation.

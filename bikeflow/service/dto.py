@@ -189,7 +189,20 @@ class ProcessStepDto(StepDto):
 
 
 class AnalyzeFeaturesStepDto(StepDto):
-    """Statistics of the train-ready dataset for the UI: feature distributions, correlations."""
+    """Statistics of the train-ready dataset for the UI: feature distributions, correlations.
+
+    The groups are the ones of ``AnalyzeFeaturesResult``; all are None until
+    the step completes. The result is small, so all of it is kept here.
+
+    Attributes:
+        dataset_rows: Station-hour rows of the PROCESS dataset that was analyzed.
+        feature_columns: Model inputs, as ``ProcessStepDto.feature_columns``.
+        target_columns: What the model predicts, as ``ProcessStepDto.target_columns``.
+        feature_distributions: Distribution of every feature column; categorical
+            ones also carry the mean targets per value.
+        target_distributions: Distribution of every target column.
+        correlations: Pearson correlations between numeric or binary columns.
+    """
 
     step_type: Literal[StepType.ANALYZE_FEATURES] = StepType.ANALYZE_FEATURES
 

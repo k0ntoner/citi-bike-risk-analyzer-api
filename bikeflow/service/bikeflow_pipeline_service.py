@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from bikeflow import config
+from bikeflow.contracts.analyze_features import AnalyzeFeaturesInput
 from bikeflow.contracts.analyze_raw import AnalyzeRawInput
 from bikeflow.contracts.ingest import IngestInput
 from bikeflow.contracts.process import ProcessInput
@@ -19,6 +20,7 @@ from bikeflow.service.dto import (
     IngestedFileDto,
     IngestStepDto,
     PipelineRunDto,
+    ProcessStepDto,
     StationActivityDto,
 )
 from bikeflow.service.pipeline_run_service import PipelineRunService
@@ -108,7 +110,7 @@ class BikeFlowPipelineService:
             StepType.INGEST: self._handle_ingest_step,
             StepType.ANALYZE_RAW: self._handle_analyze_raw_step,
             StepType.PROCESS: self._handle_process_step,
-            StepType.ANALYZE_FEATURES: self._handle_not_wired_step,
+            StepType.ANALYZE_FEATURES: self._handle_analyze_features_step,
             StepType.TRAIN: self._handle_not_wired_step,
         }
 
@@ -354,6 +356,35 @@ class BikeFlowPipelineService:
             station_activity_assumption=result.station_activity_assumption,
             coverage_policy=result.coverage_policy,
             holiday_calendar=result.holiday_calendar,
+        )
+
+    def _handle_analyze_features_step(self, run: PipelineRunDto) -> PipelineRunDto:
+        """ANALYZE_FEATURES: describe the training dataset of PROCESS for the UI.
+
+        Reads the dataset from the Parquet file of PROCESS (it is not kept in
+        memory between steps) and takes its feature and target columns from the
+        PROCESS summary. The result is small (tens of KB), so all of it goes to
+        ``step_data``; no file is written.
+        """
+        process = next(s for s in run.steps if isinstance(s, ProcessStepDto))
+        dataset = pd.read_parquet(self._data_root / process.dataset_key)
+        result = self._analyze_features_service.analyze_features(AnalyzeFeaturesInput(
+            dataset=dataset,
+            feature_columns=process.feature_columns,
+            target_columns=process.target_columns,
+        ))
+        log.info(
+            "Run %s: analyzed %d dataset rows, %d features, %d targets",
+            run.id, result.dataset_rows, len(result.feature_columns), len(result.target_columns),
+        )
+        return self._with_step(
+            run, StepType.ANALYZE_FEATURES,
+            dataset_rows=result.dataset_rows,
+            feature_columns=result.feature_columns,
+            target_columns=result.target_columns,
+            feature_distributions=result.feature_distributions,
+            target_distributions=result.target_distributions,
+            correlations=result.correlations,
         )
 
     def _handle_not_wired_step(self, run: PipelineRunDto) -> PipelineRunDto:

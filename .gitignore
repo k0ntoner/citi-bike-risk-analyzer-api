@@ -20,5 +20,7 @@ data/
 .env
 .coverage
 
-# Manual real-data test
+# Manual real-data tests
 /tests/test_process_two_months.py
+/tests/manual_train_check.py
+/tests/run_manual_train_check.cmd

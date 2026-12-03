@@ -25,7 +25,7 @@ def station_hours():
             "station_id": ["JC001", "HB001"] * 5,
             "hour": 8,
             "weekday": 0,
-            "departures": pd.Series([2, 5, 4, 5, 0, 5, 2, 5, 12, 1], dtype="uint16"),
+            "departures": pd.Series([2, 5, 4, 5, 0, 5, 2, 5, 12, 9], dtype="uint16"),
             "arrivals": pd.Series([1, 4] * 4 + [3, 5], dtype="uint16"),
         },
     )
@@ -33,9 +33,11 @@ def station_hours():
 
 
 def test_train_evaluates_latest_complete_hour_and_preserves_input(station_hours, tmp_path):
-    """Evaluate both forecasts on held-out hours and load both Joblib files."""
+    """Keep earlier-fit metrics and return two artifacts fitted on every row."""
     original = station_hours.copy(deep=True)
-    result = TrainService().train(TrainInput(station_hours, FEATURES, TARGETS))
+    # Force constant trees so predictions equal the mean of the rows used to fit.
+    params = BoostingParams(min_samples_leaf=len(station_hours))
+    result = TrainService(params).train(TrainInput(station_hours, FEATURES, TARGETS))
 
     hours = station_hours["timestamp"].sort_values().unique()
     assert result.split.train_start == hours[0]
@@ -52,47 +54,68 @@ def test_train_evaluates_latest_complete_hour_and_preserves_input(station_hours,
     assert result.metrics["departures"]["baseline_rmse"] == pytest.approx(sqrt(58))
     assert result.metrics["arrivals"]["baseline_mae"] == pytest.approx(1.5)
     assert result.metrics["arrivals"]["baseline_rmse"] == pytest.approx(sqrt(2.5))
-    assert result.net_flow_mae["baseline"] == pytest.approx(6.5)
+    assert result.net_flow_mae["baseline"] == pytest.approx(5.5)
     pd.testing.assert_frame_equal(station_hours, original)
 
     held_out = station_hours.loc[station_hours["timestamp"].eq(result.split.validation_start)]
     earlier = station_hours.loc[station_hours["timestamp"].lt(result.split.validation_start)]
     validation_features = held_out[list(result.feature_columns)]
-    train_features = earlier[list(result.feature_columns)]
     expected_baseline = {"HB001": (5, 4), "JC001": (2, 1)}
     baseline = result.baseline.predict(validation_features)
     assert baseline.index.equals(held_out.index)
     assert list(baseline.itertuples(index=False, name=None)) == [
         expected_baseline[station] for station in validation_features["station_id"]
     ]
+    evaluation_net = earlier["arrivals"].mean() - earlier["departures"].mean()
+    actual_net = held_out["arrivals"].astype(float) - held_out["departures"].astype(float)
+    assert result.net_flow_mae["model"] == pytest.approx((actual_net - evaluation_net).abs().mean())
+
     for target in TARGETS:
+        evaluation_mean = earlier[target].mean()
+        errors = held_out[target] - evaluation_mean
+        assert result.metrics[target]["model_mae"] == pytest.approx(errors.abs().mean())
+        assert result.metrics[target]["model_rmse"] == pytest.approx(sqrt(errors.pow(2).mean()))
+        assert result.metrics[target]["train_mae"] == pytest.approx(
+            (earlier[target] - evaluation_mean).abs().mean(),
+        )
+
         path = tmp_path / f"{target}.joblib"
         path.write_bytes(result.model[target])
-        artifact = load(path)
-        forecast = artifact.predict(validation_features)
-        assert (forecast >= 0).all()
-        errors = forecast - held_out[target]
-        assert errors.abs().mean() == pytest.approx(result.metrics[target]["model_mae"])
-        assert sqrt(errors.pow(2).mean()) == pytest.approx(result.metrics[target]["model_rmse"])
-        train_errors = artifact.predict(train_features) - earlier[target]
-        assert train_errors.abs().mean() == pytest.approx(result.metrics[target]["train_mae"])
+        forecast = load(path).predict(validation_features)
+        assert forecast.tolist() == pytest.approx([station_hours[target].mean()] * len(held_out))
 
 
-def test_train_handles_zero_targets_and_an_unseen_station(station_hours):
-    """Use a zero model for a zero target and a calendar fallback for new stations."""
+@pytest.mark.parametrize("validation_has_arrivals", [False, True])
+def test_train_refits_for_new_stations_and_late_demand(station_hours, validation_has_arrivals):
+    """Learn a station and its arrivals from the validation rows during the refit."""
     is_validation = station_hours["timestamp"].eq(station_hours["timestamp"].max())
     station_hours.loc[is_validation & station_hours["station_id"].eq("JC001"), "station_id"] = "JC999"
     station_hours.loc[~is_validation, "arrivals"] = 0
+    if not validation_has_arrivals:
+        station_hours["arrivals"] = 0
 
     result = TrainService().train(TrainInput(station_hours, FEATURES, TARGETS))
     features = station_hours.loc[is_validation, list(result.feature_columns)]
-    departures = load(BytesIO(result.model["departures"])).predict(features)
+    for target in TARGETS:
+        artifact = load(BytesIO(result.model[target]))
+        prepared = artifact.named_steps["features"].transform(features)
+        assert "JC999" in prepared["station_id"].cat.categories
+        assert prepared["station_id"].notna().all()
+        forecasts = artifact.predict(features.assign(station_id="unknown"))
+        assert (forecasts >= 0).all()
+
+    estimator = result.params["estimators"]["arrivals"]
     arrivals = load(BytesIO(result.model["arrivals"])).predict(features)
-    assert (departures >= 0).all()
-    assert (arrivals == 0).all()
-    assert result.params["estimators"]["arrivals"]["class"] == "DummyRegressor"
+    if validation_has_arrivals:
+        assert estimator["class"] == "HistGradientBoostingRegressor"
+        assert (arrivals > 0).all()
+    else:
+        assert estimator["class"] == "DummyRegressor"
+        assert (arrivals == 0).all()
+
     assert result.metrics["departures"]["baseline_mae"] == pytest.approx(6.25)
-    assert result.metrics["arrivals"]["model_mae"] == pytest.approx(4)
+    evaluation_mae = 4 if validation_has_arrivals else 0
+    assert result.metrics["arrivals"]["model_mae"] == pytest.approx(evaluation_mae)
     assert result.metrics["arrivals"]["train_mae"] == 0
 
 

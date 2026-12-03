@@ -9,7 +9,8 @@ Downstream forecasting can use the current number of bikes plus predicted
 arrivals minus predicted departures to estimate availability.
 
 The service takes a prepared station-hour table from `PROCESS`. The caller
-supplies the table and receives the fitted artifacts in memory. [PROCESS](process.md) · [Training service](../bikeflow/steps/train.py) · [Train contracts](../bikeflow/contracts/train.py)
+supplies the table and receives artifacts fitted on the complete dataset,
+along with metrics from the earlier chronological evaluation. [PROCESS](process.md) · [Training service](../bikeflow/steps/train.py) · [Train contracts](../bikeflow/contracts/train.py)
 
 ## Input
 
@@ -66,10 +67,10 @@ Training uses `random_state=0` and `early_stopping=False`. Pass a
 `BoostingParams` instance to `TrainService` to override the defaults for both
 targets.
 
-Each fitted pipeline stores the feature order and station categories from the
-training partition. Stations first encountered at prediction time use the
-estimator's missing-category handling. A target with all-zero training counts
-uses a `DummyRegressor` that predicts zero.
+Each pipeline stores the feature order and station categories from the rows
+used to fit it. Stations first encountered at prediction time use the
+estimator's missing-category handling. A target whose fit rows all have zero
+counts uses a `DummyRegressor` that predicts zero.
 
 ### Calendar baseline
 
@@ -81,7 +82,15 @@ it uses the first available profile in this order.
 3. Local hour across all stations.
 4. Overall training mean.
 
-The model and the baseline are scored on the same validation rows.
+The evaluation models and the baseline are fitted on the earlier partition
+and scored on the same validation rows.
+
+### Full-data refit
+
+After calculating the metrics, the service fits both target models again on
+every row of the input dataset, including the validation period. The returned
+Joblib artifacts contain these two full-data fits. The evaluation split,
+calendar baseline and reported metrics come from the stage before refitting.
 
 ## Output
 
@@ -89,19 +98,20 @@ The model and the baseline are scored on the same validation rows.
 
 | Field | Description |
 |---|---|
-| `model` | Joblib bytes keyed by `departures` and `arrivals`. Each artifact contains a separately loadable prediction pipeline. |
+| `model` | Joblib bytes keyed by `departures` and `arrivals`. Each artifact contains a separately loadable pipeline fitted on the full dataset. |
 | `model_type` | Configured model family, `HistGradientBoostingRegressor`. |
-| `params` | Per-target estimator classes and hyperparameters, the scikit-learn version and the validation fraction. |
+| `params` | Per-target estimator classes and hyperparameters for the returned pipelines, the scikit-learn version and the validation fraction used for evaluation. |
 | `feature_columns`, `target_columns` | Input feature order and target order. |
-| `split` | Inclusive start and end timestamps in UTC and row counts for the training and validation partitions. |
+| `split` | Inclusive UTC bounds and row counts for the training and validation partitions used for evaluation. |
 | `metrics` | Per-target errors for the model and baseline. |
 | `baseline` | Fitted `CalendarBaseline` with a `predict()` method for both targets. |
 | `net_flow_mae` | Validation MAE of `arrivals - departures`, keyed by `model` and `baseline`. |
 
+All reported errors describe the evaluation before the full-data refit.
 For each target, `model_mae`, `model_rmse`, `baseline_mae` and
 `baseline_rmse` describe the validation period. `train_mae` describes the
-fitted model's error on its training rows. MAE and RMSE are measured in bikes per
-station-hour. RMSE gives greater weight to large errors.
+evaluation model's error on its earlier training rows. MAE and RMSE are
+measured in bikes per station-hour. RMSE gives greater weight to large errors.
 
 Net flow MAE compares the predicted and observed difference between arrivals and
 departures for each station-hour. It measures the error in the forecast change
@@ -110,8 +120,8 @@ in bike count.
 ## Service execution
 
 Pass the table and manifests from an existing `ProcessResult` named `processed`.
-The following example reloads both independently serialized pipelines and
-predicts both targets for one row from the validation period.
+The following example reloads both full-data pipelines and predicts both
+targets for one example feature row.
 
 ```python
 from io import BytesIO
@@ -129,8 +139,7 @@ result = TrainService().train(
     )
 )
 
-validation = processed.dataset["timestamp"].ge(result.split.validation_start)
-features = processed.dataset.loc[validation, list(result.feature_columns)].head(1)
+features = processed.dataset[list(result.feature_columns)].head(1)
 
 departures = load(BytesIO(result.model["departures"])).predict(features)
 arrivals = load(BytesIO(result.model["arrivals"])).predict(features)
@@ -145,9 +154,9 @@ values for the forecast hour.
 
 ## Testing
 
-The automated tests cover chronological splitting, parameter overrides,
-independent Joblib loading, metric calculation, zero targets and unseen
-stations. [Train tests](../tests/test_train.py)
+The automated tests cover chronological splitting, metric calculation before
+refitting, full-data Joblib artifacts, parameter overrides, zero targets and
+unseen stations. [Train tests](../tests/test_train.py)
 
 Run the automated tests from the repository root.
 

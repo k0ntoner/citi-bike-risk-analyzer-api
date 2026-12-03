@@ -88,8 +88,29 @@ class TrainService:
         """Use one boosting configuration for both targets."""
         self._boosting_params = boosting_params
 
+    def _fit_target_model(
+        self,
+        features: pd.DataFrame,
+        counts: pd.Series,
+        stations: pd.Index,
+    ) -> Pipeline:
+        if counts.eq(0).all():
+            estimator = DummyRegressor(strategy="constant", constant=0.0)
+        else:
+            estimator = HistGradientBoostingRegressor(
+                loss="poisson",
+                early_stopping=False,
+                random_state=0,
+                **asdict(self._boosting_params),
+            )
+        prep = FunctionTransformer(
+            _model_features,
+            kw_args={"feature_columns": tuple(features.columns), "stations": stations},
+        )
+        return Pipeline([("features", prep), ("regressor", estimator)]).fit(features, counts)
+
     def train(self, step_input: TrainInput) -> TrainResult:
-        """Fit on earlier hours and score boosting and the baseline on the same holdout."""
+        """Evaluate on a chronological holdout, then refit both models on every row."""
         frame = step_input.dataset
         times = frame["timestamp"]
         hours = pd.DatetimeIndex(times.unique()).sort_values()
@@ -115,7 +136,7 @@ class TrainService:
         validation_features = validation[features]
         actual = validation[targets]
 
-        stations = pd.Index(train["station_id"].unique()).sort_values()
+        train_stations = pd.Index(train["station_id"].unique()).sort_values()
         baseline = CalendarBaseline(
             target_columns=step_input.target_columns,
             hourly_rates=tuple(
@@ -126,43 +147,37 @@ class TrainService:
         )
         baseline_predictions = baseline.predict(validation_features)
         model_predictions = pd.DataFrame(index=validation.index)
-        models: dict[str, bytes] = {}
-        estimator_params: dict[str, object] = {}
         metrics: dict[str, TargetMetrics] = {}
         for target in targets:
             counts = train[target]
-            if counts.eq(0).all():
-                estimator = DummyRegressor(strategy="constant", constant=0.0)
-            else:
-                estimator = HistGradientBoostingRegressor(
-                    loss="poisson",
-                    early_stopping=False,
-                    random_state=0,
-                    **asdict(self._boosting_params),
-                )
-            prep = FunctionTransformer(
-                _model_features, kw_args={"feature_columns": feature_columns, "stations": stations},
-            )
-            pipeline = Pipeline([("features", prep), ("regressor", estimator)])
-            pipeline.fit(train_features, counts)
+            evaluation_model = self._fit_target_model(train_features, counts, train_stations)
             expected = actual[target]
-            forecast = pipeline.predict(validation_features)
+            forecast = evaluation_model.predict(validation_features)
             calendar_forecast = baseline_predictions[target]
             metrics[target] = {
                 "model_mae": float(mean_absolute_error(expected, forecast)),
                 "model_rmse": sqrt(mean_squared_error(expected, forecast)),
                 "baseline_mae": float(mean_absolute_error(expected, calendar_forecast)),
                 "baseline_rmse": sqrt(mean_squared_error(expected, calendar_forecast)),
-                "train_mae": float(mean_absolute_error(counts, pipeline.predict(train_features))),
+                "train_mae": float(mean_absolute_error(counts, evaluation_model.predict(train_features))),
             }
             model_predictions[target] = forecast
-            models[target] = _joblib_bytes(pipeline)
-            estimator_params[target] = {"class": type(estimator).__name__, **estimator.get_params()}
 
         net_flow_mae = {
             "model": _net_flow_mae(actual, model_predictions),
             "baseline": _net_flow_mae(actual, baseline_predictions),
         }
+
+        full_features = frame[features]
+        full_stations = pd.Index(frame["station_id"].unique()).sort_values()
+        models: dict[str, bytes] = {}
+        estimator_params: dict[str, object] = {}
+        for target in targets:
+            final_model = self._fit_target_model(full_features, frame[target], full_stations)
+            models[target] = _joblib_bytes(final_model)
+            estimator = final_model.named_steps["regressor"]
+            estimator_params[target] = {"class": type(estimator).__name__, **estimator.get_params()}
+
         params: dict[str, object] = {
             "validation_fraction": validation_fraction,
             "scikit_learn_version": sklearn_version,

@@ -101,7 +101,7 @@ class TrainSplit:
 
 
 class TargetMetrics(TypedDict):
-    """Validation errors for one target and its in-sample model MAE."""
+    """Validation errors and training MAE calculated before the full-data refit."""
 
     model_mae: float
     model_rmse: float
@@ -132,12 +132,13 @@ class CalendarBaseline:
 
 @dataclass(frozen=True)
 class TrainResult:
-    """Two independent Joblib pipelines and their training and validation metadata.
+    """Two independent full-data Joblib pipelines and their evaluation metadata.
 
-    Each value in model can be written to a .joblib file or loaded from
-    bytes. Its predict method accepts a DataFrame with feature_columns and
-    returns hourly counts for its target in the input row order. model_type
-    identifies the configured algorithm and params records each actual estimator.
+    Each value in model can be written to a .joblib file or loaded from bytes.
+    Its predict method accepts a DataFrame with feature_columns and returns
+    hourly counts in the input row order. params records the returned estimators.
+    split, baseline, metrics and net_flow_mae describe the evaluation before
+    those estimators are refitted on the complete dataset.
     """
 
     model: dict[str, bytes]

@@ -1,7 +1,6 @@
 """TRAIN step: model training and evaluation."""
 
-import pickle
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from io import BytesIO
 from math import ceil, sqrt
 
@@ -41,31 +40,6 @@ def _model_features(
     known_ids = station_ids.where(station_ids.isin(stations))
     features["station_id"] = pd.Categorical(known_ids, categories=stations)
     return features
-
-
-@dataclass(frozen=True)
-class TrainModel:
-    """Reader for earlier artifacts containing both regressors in one pickle."""
-
-    feature_columns: tuple[str, ...]
-    stations: pd.Index
-    estimators: dict[str, HistGradientBoostingRegressor | DummyRegressor]
-
-    @classmethod
-    def from_bytes(cls, model_bytes: bytes) -> "TrainModel":
-        """Load a trusted artifact produced by TrainService in a compatible environment."""
-        model = pickle.loads(model_bytes)
-        if not isinstance(model, cls):
-            raise ValueError("Expected a TrainModel artifact")
-        return model
-
-    def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Return expected departures and arrivals in the input row order."""
-        features = _model_features(frame, self.feature_columns, self.stations)
-        return pd.DataFrame(
-            {target: estimator.predict(features) for target, estimator in self.estimators.items()},
-            index=frame.index,
-        )
 
 
 def _joblib_bytes(pipeline: Pipeline) -> bytes:

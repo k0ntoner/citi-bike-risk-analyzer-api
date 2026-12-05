@@ -48,10 +48,10 @@ def test_summary_survives_the_json_round_trip_of_step_data(finished):
     assert AnalyzeFeaturesStepDto.model_validate_json(saved.model_dump_json()) == saved
 
 
-def test_run_then_fails_on_train_which_is_not_wired(finished):
+def test_run_fails_on_train_only_after_analyze_features(finished):
+    # No train service is given, so the run stops at the step after ANALYZE_FEATURES.
     run, _ = finished
-    train = step_of(run, StepType.TRAIN)
 
     assert run.status == RunStatus.FAILED
-    assert train.status == StepStatus.FAILED
-    assert "not wired" in train.error_message
+    assert [s.status for s in run.steps if s.step_type != StepType.TRAIN] == [StepStatus.COMPLETED] * 4
+    assert step_of(run, StepType.TRAIN).status == StepStatus.FAILED

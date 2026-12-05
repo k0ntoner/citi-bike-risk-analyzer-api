@@ -9,13 +9,14 @@ Step-specific fields of each ``*StepDto`` are what gets stored in the
 """
 
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from bikeflow.contracts.analyze_raw import DataQuality, Distributions, GeneralStatistics, TripAnomalies
-from bikeflow.storage.models import RunStatus, StepStatus, StepType, Trigger
 from bikeflow.contracts.analyze_features import ColumnDistribution, Correlation
+from bikeflow.contracts.analyze_raw import DataQuality, Distributions, GeneralStatistics, TripAnomalies
+from bikeflow.contracts.train import TrainSplit
+from bikeflow.storage.models import RunStatus, StepStatus, StepType, Trigger
 
 
 class _Dto(BaseModel):
@@ -216,9 +217,42 @@ class AnalyzeFeaturesStepDto(StepDto):
 
 
 class TrainStepDto(StepDto):
-    """Model training and evaluation."""
+    """Model training and evaluation.
+
+    The two models (one per target) are stored as Joblib files; here are their
+    keys and the evaluation summary. The models are fitted on the whole
+    dataset; split, metrics and net_flow_mae describe the evaluation on the
+    held-out latest weeks before that refit. All fields are None until the
+    step completes.
+
+    Attributes:
+        model_keys: Path of each model (.joblib) relative to the data root, by
+            target, e.g. ``{"departures": ".../steps/train/departures.joblib"}``.
+        model_type: Model family, e.g. ``HistGradientBoostingRegressor``.
+        params: Hyperparameters of each target's model, the scikit-learn
+            version and the fraction of hours used for validation.
+        feature_columns: Model inputs, as ``ProcessStepDto.feature_columns``.
+        target_columns: What the models predict, as ``ProcessStepDto.target_columns``.
+        split: UTC hour bounds and rows of the training and validation periods.
+        metrics: ``TargetMetrics`` by target: validation MAE/RMSE of the model
+            and the baseline, and the training MAE.
+        net_flow_mae: Validation MAE of arrivals - departures, by ``model`` and ``baseline``.
+        validation_weeks: Length of the validation period in weeks.
+        baseline: How the calendar-profile baseline predicts.
+    """
 
     step_type: Literal[StepType.TRAIN] = StepType.TRAIN
+    model_keys: dict[str, str] | None = None
+    model_type: str | None = None
+    params: dict[str, Any] | None = None
+    feature_columns: tuple[str, ...] | None = None
+    target_columns: tuple[str, ...] | None = None
+    split: TrainSplit | None = None
+    # TargetMetrics as plain dicts: Pydantic rejects typing.TypedDict on Python < 3.12.
+    metrics: dict[str, dict[str, float]] | None = None
+    net_flow_mae: dict[str, float] | None = None
+    validation_weeks: int | None = None
+    baseline: str | None = None
 
 
 AnyStepDto = Annotated[

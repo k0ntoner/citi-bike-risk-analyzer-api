@@ -1,0 +1,36 @@
+{# Small reusable pieces of the UI. #}
+
+{% macro status_badge(value) -%}
+  {%- set s = (value or 'PENDING') | string -%}
+  <span class="badge status-{{ s | lower }}">
+    {%- if s in ('RUNNING', 'CREATED') %}<span class="pulse" aria-hidden="true"></span>{% endif -%}
+    {{ s | humanize }}
+  </span>
+{%- endmacro %}
+
+{% macro time(value, seconds=False) -%}
+  {%- if value -%}<time datetime="{{ value | iso_datetime }}">{{ value | local_datetime(seconds) }}</time>{%- else -%}—{%- endif -%}
+{%- endmacro %}
+
+{% macro step_strip(steps) -%}
+  <ol class="step-strip" aria-label="Steps">
+    {%- for step in steps %}
+      {%- set label = step_labels.get(step.step_type, step.step_type) -%}
+      {%- set tip = label ~ ': ' ~ (step.status | string | humanize) ~ (' · ' ~ (step.duration_seconds | duration) if step.duration_seconds is not none else '') -%}
+      <li class="seg status-{{ step.status | string | lower }}" title="{{ tip }}"><span class="visually-hidden">{{ tip }}</span></li>
+    {%- endfor %}
+  </ol>
+{%- endmacro %}
+
+{% macro chart(key, charts, title, note=None, tall=False) -%}
+  {%- if key in charts %}
+  <figure class="chart-card">
+    <figcaption>{{ title }}{% if note %}<span class="muted small"> · {{ note }}</span>{% endif %}</figcaption>
+    <div class="chart-box{% if tall %} tall{% endif %}"><canvas data-chart="{{ key }}" role="img" aria-label="{{ title }}"></canvas></div>
+  </figure>
+  {%- endif %}
+{%- endmacro %}
+
+{% macro kv(label, value) -%}
+  <div class="kv"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+{%- endmacro %}

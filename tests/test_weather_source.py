@@ -1,4 +1,4 @@
-"""Archive weather boundary, alignment and failure behaviour."""
+"""Archive and forecast weather: boundary, alignment, caching and failure behaviour."""
 
 from copy import deepcopy
 from unittest.mock import MagicMock, Mock
@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from bikeflow.contracts.process import validate_weather
-from bikeflow.service.weather_source import OpenMeteoArchiveSource
+from bikeflow.service.weather_source import OpenMeteoArchiveSource, OpenMeteoForecastSource
 
 
 @pytest.fixture
@@ -169,3 +169,64 @@ def test_fetch_propagates_http_errors(weather_http, error):
             pd.Timestamp("2026-01-02 01:00", tz="UTC"),
         )
     response.json.assert_not_called()
+
+@pytest.fixture
+def forecast_http(weather_http):
+    """The same fake response, served by the forecast source with a fake clock."""
+    _, session, response, payload = weather_http
+    now = [0.0]
+    source = OpenMeteoForecastSource(40.73, -74.04, session=session, clock=lambda: now[0])
+    return source, session, response, payload, now
+
+
+def test_forecast_uses_the_archive_request_and_preparation(forecast_http, weather_http):
+    """Same variables, units and alignment as the archive: only the URL differs."""
+    source, session, _, _, _ = forecast_http
+    archive = weather_http[0]
+    start = pd.Timestamp("2026-01-01 23:00", tz="UTC")
+    end = pd.Timestamp("2026-01-02 01:00", tz="UTC")
+
+    result = source.fetch(start, end)
+    forecast_call = session.get.call_args
+    expected = archive.fetch(start, end)
+
+    pd.testing.assert_frame_equal(result, expected)
+    assert result["precipitation_mm"].tolist() == [0, 1.2]
+    assert forecast_call.args == ("https://api.open-meteo.com/v1/forecast",)
+    assert forecast_call.kwargs["params"] == session.get.call_args.kwargs["params"]
+    assert forecast_call.kwargs["timeout"] == 30
+
+
+def test_forecast_is_cached_by_requested_days(forecast_http):
+    """Repeated calls within 15 minutes reuse the response, also for other hours of the days."""
+    source, session, _, _, now = forecast_http
+    day = pd.Timestamp("2026-01-01 22:00", tz="UTC")
+
+    first = source.fetch(day, day + pd.Timedelta(hours=2))
+    now[0] = 899
+    second = source.fetch(day + pd.Timedelta(hours=1), day + pd.Timedelta(hours=2))
+    assert session.get.call_count == 1
+    assert second["timestamp"].tolist() == first["timestamp"].tolist()[1:]
+
+    now[0] = 900
+    source.fetch(day, day + pd.Timedelta(hours=2))
+    assert session.get.call_count == 2
+
+
+def test_forecast_failure_is_not_cached(forecast_http):
+    source, session, response, _, _ = forecast_http
+    response.raise_for_status.side_effect = requests.HTTPError("forecast unavailable")
+    start = pd.Timestamp("2026-01-01 23:00", tz="UTC")
+    with pytest.raises(requests.HTTPError):
+        source.fetch(start, start + pd.Timedelta(hours=1))
+
+    response.raise_for_status.side_effect = None
+    assert len(source.fetch(start, start + pd.Timedelta(hours=1))) == 1
+    assert session.get.call_count == 2
+
+
+def test_forecast_rejects_bad_settings():
+    with pytest.raises(ValueError, match="latitude"):
+        OpenMeteoForecastSource(91, -74.04)
+    with pytest.raises(ValueError, match="cache_seconds"):
+        OpenMeteoForecastSource(40.73, -74.04, cache_seconds=-1)

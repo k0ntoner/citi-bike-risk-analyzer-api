@@ -22,6 +22,9 @@ class FakeRuns:
         steps = [_STEP_DTO_BY_TYPE[t]() for t in StepType]
         return PipelineRunDto(id=42, trigger=trigger, window_months=window_months, created_at=CREATED_AT, steps=steps)
 
+    def find_active(self):
+        return []
+
     def update(self, dto):
         self.saved = dto
         return dto

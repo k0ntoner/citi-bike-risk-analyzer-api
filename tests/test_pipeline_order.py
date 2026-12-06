@@ -17,6 +17,9 @@ class ShuffledRuns:
         assert [s.step_type for s in steps] != list(StepType)
         return PipelineRunDto(id=1, trigger=trigger, window_months=window_months, steps=steps)
 
+    def find_active(self):
+        return []
+
     def update(self, dto):
         return dto
 

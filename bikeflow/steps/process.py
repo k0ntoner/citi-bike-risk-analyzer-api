@@ -4,7 +4,13 @@
 import pandas as pd
 import logging
 from datetime import date
-from holidays import country_holidays
+from bikeflow.contracts.features import (
+    CALENDAR_FEATURE_COLUMNS,
+    add_calendar_features,
+    # Its two parts, kept importable under their former names (tests/test_process.py).
+    add_holiday_feature as _add_holiday_feature,
+    add_time_features as _add_time_features,
+)
 from bikeflow.contracts.process import ProcessInput, ProcessResult
 from bikeflow.contracts.raw_trips import RawTrip
 from bikeflow.contracts.process import (
@@ -69,19 +75,13 @@ class ProcessService:
             hourly,
             step_input.weather,
         )
-        dataset = _add_holiday_feature(
-            _add_time_features(hourly),
-        )
+        dataset = add_calendar_features(hourly)
 
         return ProcessResult(
             dataset=dataset,
             feature_columns=(
                 "station_id",
-                "hour",
-                "weekday",
-                "month",
-                "is_weekend",
-                "is_holiday",
+                *CALENDAR_FEATURE_COLUMNS,
                 *WEATHER_FEATURE_COLUMNS,
             ),
             dropped_rows={
@@ -695,102 +695,6 @@ def _build_coverage_periods(
     return periods.loc[
         periods["period_start"] < periods["period_end"]
     ].reset_index(drop=True)
-
-def _add_time_features(
-    hourly: pd.DataFrame,
-    timezone: str = "America/New_York",
-) -> pd.DataFrame:
-    """Add recurring local-calendar features while preserving UTC row keys.
-
-    weekday is Monday=0 through Sunday=6. No year or exact-date features are
-    added. The input must have non-missing UTC hour starts in timestamp.
-    All original columns, row order and index are preserved in a new frame.
-    """
-    if "timestamp" not in hourly.columns:
-        raise ValueError("hourly: missing timestamp column")
-
-    times = hourly["timestamp"]
-    if (
-        not isinstance(times.dtype, pd.DatetimeTZDtype)
-        or str(times.dt.tz) != "UTC"
-        or times.isna().any()
-    ):
-        raise ValueError("hourly: non-missing UTC timestamps required")
-
-    if not times.eq(times.dt.floor("h")).all():
-        raise ValueError("hourly: timestamps must be hour starts")
-
-    feature_columns = {"hour", "weekday", "month", "is_weekend"}
-    if feature_columns & set(hourly.columns):
-        raise ValueError("hourly: time feature columns already present")
-
-    local_time = times.dt.tz_convert(timezone)
-
-    result = hourly.copy()
-    result["hour"] = local_time.dt.hour.astype("int8")
-    result["weekday"] = local_time.dt.day_of_week.astype("int8")
-    result["month"] = local_time.dt.month.astype("int8")
-    result["is_weekend"] = result["weekday"].ge(5)
-
-    return result
-
-def _add_holiday_feature(
-    hourly: pd.DataFrame,
-    timezone: str = "America/New_York",
-) -> pd.DataFrame:
-    """Mark US federal holiday dates and their observed substitute dates.
-
-    Dates are evaluated in the local timezone; UTC row keys are preserved.
-    No state-specific calendar is selected. The input is not modified.
-    """
-    if "timestamp" not in hourly.columns:
-        raise ValueError("hourly: missing timestamp column")
-
-    times = hourly["timestamp"]
-    if (
-        not isinstance(times.dtype, pd.DatetimeTZDtype)
-        or str(times.dt.tz) != "UTC"
-        or times.isna().any()
-    ):
-        raise ValueError("hourly: non-missing UTC timestamps required")
-
-    if not times.eq(times.dt.floor("h")).all():
-        raise ValueError("hourly: timestamps must be hour starts")
-
-    if "is_holiday" in hourly.columns:
-        raise ValueError("hourly: is_holiday column already present")
-
-    # Отримуємо місцеві календарні дати для порівняння зі святами.
-    local_dates = (
-        times.dt.tz_convert(timezone)
-        .dt.tz_localize(None)
-        .dt.normalize()
-    )
-
-    result = hourly.copy()
-    result["is_holiday"] = False
-
-    if result.empty:
-        return result
-
-    # Перенесений вихідний для Нового року може припасти на попередній рік.
-    years = {
-        int(year) + offset
-        for year in local_dates.dt.year.unique()
-        for offset in (-1, 0, 1)
-    }
-
-    calendar = country_holidays(
-        "US",
-        years=sorted(years),
-        observed=True,
-        expand=False,
-    )
-
-    holiday_dates = pd.to_datetime(list(calendar))
-    result["is_holiday"] = local_dates.isin(holiday_dates)
-
-    return result
 
 def _join_weather(
     hourly: pd.DataFrame,

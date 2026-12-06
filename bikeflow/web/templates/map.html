@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Risk map{% endblock %}
+{% block body_class %}map-body{% endblock %}
+{% block main_class %}map-page{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+{% endblock %}
+{% block content %}
+<section class="map-toolbar" data-what-if-enabled="{{ 'true' if what_if_enabled else 'false' }}" aria-label="Forecast controls">
+  <div class="toolbar-group">
+    <label for="horizon">Horizon</label>
+    <select id="horizon" name="minutes">
+      <option value="15">15 min</option>
+      <option value="30">30 min</option>
+      <option value="60">60 min</option>
+      <option value="120">120 min</option>
+    </select>
+    <button type="button" id="refresh" class="btn btn-primary">
+      <svg viewBox="0 0 20 20" aria-hidden="true" class="icon"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3v4h-4"/></svg>
+      Refresh
+    </button>
+  </div>
+  <div class="risk-filter" id="summary" role="group" aria-label="Show stations by risk">
+    <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All</button>
+    <button type="button" class="filter-btn" data-filter="high" aria-pressed="false"><span class="dot risk-high" aria-hidden="true"></span><b data-count="high">–</b> high</button>
+    <button type="button" class="filter-btn" data-filter="medium" aria-pressed="false"><span class="dot risk-medium" aria-hidden="true"></span><b data-count="medium">–</b> medium</button>
+    <button type="button" class="filter-btn" data-filter="low" aria-pressed="false"><span class="dot risk-low" aria-hidden="true"></span><b data-count="low">–</b> low</button>
+    <button type="button" class="filter-btn" data-filter="inactive" aria-pressed="false"><span class="dot risk-inactive" aria-hidden="true"></span><b data-count="inactive">–</b> inactive</button>
+    <span class="filter-status small" id="filter-status" aria-live="polite"></span>
+  </div>
+  <p class="toolbar-meta muted small" id="meta" aria-live="polite">Loading forecast…</p>
+  {% if what_if_enabled %}
+  <p class="what-if-banner" id="what-if-banner" role="status" hidden>
+    <b>What-if weather — not the forecast.</b>
+    <span id="what-if-banner-values"></span>
+  </p>
+  {% endif %}
+</section>
+
+<div class="map-layout">
+  <div class="map-wrap">
+    <div id="map" aria-label="Map of stations coloured by risk"></div>
+
+    <div class="map-state" id="state" role="status" aria-live="polite">
+      <div class="state-card" data-state="loading">
+        <span class="spinner" aria-hidden="true"></span>
+        <p>Loading live station state and forecast…</p>
+      </div>
+    </div>
+
+    <aside class="weather-widget card" id="weather" hidden aria-label="Weather used by the model">
+      <h2 class="widget-title">Weather in the forecast</h2>
+      <div class="weather-main" id="weather-main"></div>
+      <ol class="weather-hours" id="weather-hours"></ol>
+      <p class="muted tiny" id="weather-note"></p>
+      {% if what_if_enabled %}
+      <button type="button" class="btn btn-small what-if-toggle" id="what-if-toggle"
+              aria-expanded="false" aria-controls="what-if">What if…</button>
+      <section class="what-if" id="what-if" hidden aria-labelledby="what-if-title">
+        <div class="what-if-head">
+          <h2 class="widget-title" id="what-if-title">What if the weather were…</h2>
+          <button type="button" class="panel-close what-if-close" id="what-if-close" aria-label="Close what-if">×</button>
+        </div>
+        <p class="muted tiny">The same values for every hour of the horizon; station state stays live.</p>
+        <div class="slider">
+          <label for="wi-temperature">Temperature <output id="wi-temperature-value" for="wi-temperature"></output></label>
+          <input type="range" id="wi-temperature" data-param="temperature_c" data-unit="°C" min="-15" max="35" step="1" value="10">
+        </div>
+        <div class="slider">
+          <label for="wi-precipitation">Precipitation <output id="wi-precipitation-value" for="wi-precipitation"></output></label>
+          <input type="range" id="wi-precipitation" data-param="precipitation_mm" data-unit="mm/h" min="0" max="10" step="0.5" value="0">
+        </div>
+        <div class="slider">
+          <label for="wi-wind">Wind <output id="wi-wind-value" for="wi-wind"></output></label>
+          <input type="range" id="wi-wind" data-param="wind_speed_ms" data-unit="m/s" min="0" max="15" step="0.5" value="0">
+        </div>
+        <button type="button" class="btn btn-small" id="what-if-reset" disabled>Reset to live weather</button>
+      </section>
+      {% endif %}
+    </aside>
+
+    <aside class="legend card" aria-label="Legend">
+      <details open>
+        <summary>Legend</summary>
+        <ul>
+          <li><span class="marker-sample risk-high">E</span> High risk of <b>empty</b> (no bikes)</li>
+          <li><span class="marker-sample risk-high">F</span> High risk of <b>full</b> (no free docks)</li>
+          <li><span class="marker-sample risk-medium">E</span> Medium risk (E/F = direction)</li>
+          <li><span class="marker-sample risk-low"></span> Low risk</li>
+          <li><span class="marker-sample risk-inactive">×</span> Inactive: not renting / returning</li>
+          <li><span class="marker-sample risk-low unknown"></span> New station (dashed): no history</li>
+        </ul>
+        <p class="muted tiny">High ≥ 50%, medium ≥ 20% probability of being empty or full at the end of the horizon.</p>
+      </details>
+    </aside>
+  </div>
+
+  <aside class="station-panel" id="panel" hidden aria-labelledby="panel-title" tabindex="-1">
+    <button type="button" class="panel-close" id="panel-close" aria-label="Close station details">×</button>
+    <div id="panel-body"></div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+  <script src="/static/format.js?v={{ asset_version }}"></script>
+  <script src="/static/map.js?v={{ asset_version }}"></script>
+{% endblock %}

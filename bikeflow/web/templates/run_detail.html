@@ -1,0 +1,391 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, time, chart, kv %}
+{% block title %}Run #{{ run.id }}{% endblock %}
+{% macro file_table(rows) %}
+  <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th scope="col">Name</th><th scope="col">Step</th><th scope="col">Description</th><th scope="col" class="num">Size</th><th scope="col"><span class="visually-hidden">Download</span></th></tr></thead>
+      <tbody>
+      {% for file in rows %}
+        <tr>
+          <td><code>{{ file.name }}</code></td>
+          <td class="nowrap">{{ step_labels[file.step_type] }}</td>
+          <td>{{ file.description }}</td>
+          <td class="num nowrap">{% if file.converted_from %}<span class="muted">on download</span>{% else %}{{ file.size | file_size }}{% endif %}</td>
+          <td>
+            {% if file.available %}<a class="btn btn-small" href="{{ file.url }}" download>Download</a>
+            {% else %}<span class="btn btn-small" aria-disabled="true" title="The file is missing on disk">Unavailable</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endmacro %}
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb"><a href="/ui/runs">Runs</a> <span aria-hidden="true">/</span> <span>#{{ run.id }}</span></nav>
+
+<div class="page-head">
+  <div>
+    <h1>Run #{{ run.id }} {{ status_badge(run.status) }}</h1>
+    <p class="muted">
+      {{ trigger_labels.get(run.trigger, run.trigger) }} run · data window {{ run.window_months }} month{{ '' if run.window_months == 1 else 's' }}
+    </p>
+  </div>
+  {% if auto_refresh %}
+  <p class="notice"><span class="pulse" aria-hidden="true"></span> Running: this page refreshes every {{ auto_refresh }} s.</p>
+  {% endif %}
+</div>
+
+<section class="card" aria-labelledby="overview-title">
+  <h2 id="overview-title" class="visually-hidden">Overview</h2>
+  <dl class="stat-row">
+    <div class="stat"><dt>Created</dt><dd>{{ time(run.created_at) }}</dd></div>
+    <div class="stat"><dt>Started</dt><dd>{{ time(run.started_at) }}</dd></div>
+    <div class="stat"><dt>Completed</dt><dd>{{ time(run.completed_at) }}</dd></div>
+    <div class="stat"><dt>{{ 'Running for' if active else 'Total duration' }}</dt><dd>{{ run_seconds | duration }}</dd></div>
+  </dl>
+
+  <ol class="timeline" aria-label="Steps">
+    {% for step in steps %}
+    <li class="timeline-step status-{{ step.status | string | lower }}">
+      <span class="timeline-marker" aria-hidden="true">{{ loop.index }}</span>
+      <div class="timeline-body">
+        <div class="timeline-head">
+          {% if step.status == 'COMPLETED' %}<a href="#step-{{ step.step_type | string | lower }}"><b>{{ step_labels[step.step_type] }}</b></a>{% else %}<b>{{ step_labels[step.step_type] }}</b>{% endif %}
+          {{ status_badge(step.status) }}
+          <span class="muted small nowrap">{{ step_durations[step.step_type] | duration if step_durations[step.step_type] is not none else '' }}</span>
+        </div>
+        <p class="muted small">{{ step_descriptions[step.step_type] }}</p>
+        {% if step.error_message %}<pre class="error-text">{{ step.error_message }}</pre>{% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+
+<section class="card" aria-labelledby="files-title">
+  <h2 id="files-title">Files</h2>
+  {% if files %}
+  {% set trip_files = files_by_step.get('INGEST', []) %}
+  {% set other_files = files | rejectattr('step_type', 'equalto', 'INGEST') | list %}
+  {% if other_files %}{{ file_table(other_files) }}{% endif %}
+  {% if trip_files %}
+  <details class="files-details"{% if not other_files %} open{% endif %}>
+    <summary>Raw trip files of INGEST ({{ trip_files | length }})</summary>
+    {{ file_table(trip_files) }}
+  </details>
+  {% endif %}
+  {% else %}
+  <p class="muted">No files yet: steps that have not completed have no files.</p>
+  {% endif %}
+</section>
+
+{# ------------------------------------------------------------------ INGEST #}
+{% if ingest %}
+<section class="card step-section" id="step-ingest" aria-labelledby="ingest-title">
+  <h2 id="ingest-title"><span class="step-no">1</span> Ingest</h2>
+  <dl class="stat-row">
+    <div class="stat"><dt>Period</dt><dd>{{ ingest.period_start | local_date }} – {{ ingest.period_end | local_date }}</dd></div>
+    <div class="stat"><dt>Files</dt><dd>{{ ingest.files | length }}</dd></div>
+    <div class="stat"><dt>Total size</dt><dd>{{ ingest.files | sum(attribute='size') | file_size }}</dd></div>
+    <div class="stat"><dt>From cache</dt><dd>{{ ingest.files | selectattr('cached') | list | length }} of {{ ingest.files | length }}</dd></div>
+  </dl>
+  {% if ingest.files %}
+  <div class="table-scroll">
+    <table class="table">
+      <thead><tr><th scope="col">Month</th><th scope="col">Source</th><th scope="col" class="num">Size</th><th scope="col">Cached</th><th scope="col" class="num">Scanned trips</th><th scope="col" class="num">Kept trips</th></tr></thead>
+      <tbody>
+      {% for file in ingest.files %}
+        <tr>
+          <td class="nowrap">{{ file.month | month_label }}</td>
+          <td><a href="{{ file.source_url }}" rel="noopener" class="break">{{ file.source_url.rsplit('/', 1)[-1] }}</a>{% if file.scanned_trips is not none %} <span class="tag">New York → our network</span>{% endif %}</td>
+          <td class="num nowrap">{{ file.size | file_size }}</td>
+          <td>{{ 'Yes' if file.cached else 'No' }}</td>
+          <td class="num">{{ file.scanned_trips | number if file.scanned_trips is not none else '—' }}</td>
+          <td class="num">{{ file.kept_trips | number if file.kept_trips is not none else '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small">Inflow files are extracted from the New York City file: only trips that end at our stations are kept.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{# ------------------------------------------------------------------ ANALYZE_RAW #}
+{% if raw %}
+<section class="card step-section" id="step-analyze_raw" aria-labelledby="raw-title">
+  <h2 id="raw-title"><span class="step-no">2</span> Analyze raw trips</h2>
+  {% set g = raw.general_statistics %}
+  <dl class="stat-row">
+    <div class="stat"><dt>Trips</dt><dd>{{ g.total_trips | number if g else '—' }}</dd></div>
+    <div class="stat"><dt>Stations in trips</dt><dd>{{ g.unique_stations | number if g else '—' }}</dd></div>
+    <div class="stat"><dt>First trip</dt><dd>{{ time(g.period_start) if g else '—' }}</dd></div>
+    <div class="stat"><dt>Last trip</dt><dd>{{ time(g.period_end) if g else '—' }}</dd></div>
+  </dl>
+
+  <div class="grid-2">
+    {% set q = raw.data_quality %}
+    {% if q %}
+    <div>
+      <h3>Data quality</h3>
+      {% set missing = q.missing_values | dictsort(by='value', reverse=True) | selectattr(1) | list %}
+      <div class="table-scroll">
+        <table class="table compact">
+          <thead><tr><th scope="col">Check</th><th scope="col" class="num">Records</th></tr></thead>
+          <tbody>
+            {% for column, count in missing %}<tr><td>Missing <code>{{ column }}</code></td><td class="num">{{ count | number }}</td></tr>{% endfor %}
+            {% if not missing %}<tr><td>Missing values</td><td class="num">0</td></tr>{% endif %}
+            <tr><td>Duplicate ride ids</td><td class="num">{{ q.duplicate_ride_ids | number }}</td></tr>
+            {% for name, count in (q.invalid_records or {}).items() %}<tr><td>{{ name | humanize }}</td><td class="num">{{ count | number }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if missing %}<p class="muted small">Columns not listed have no missing values.</p>{% endif %}
+    </div>
+    {% endif %}
+    {% set a = raw.trip_anomalies %}
+    {% if a %}
+    <div>
+      <h3>Trip anomalies</h3>
+      <div class="table-scroll">
+        <table class="table compact">
+          <thead><tr><th scope="col">Anomaly</th><th scope="col" class="num">Trips</th></tr></thead>
+          <tbody>
+            <tr><td>Long rides</td><td class="num">{{ a.long_rides | number }}</td></tr>
+            <tr><td>Short round trips</td><td class="num">{{ a.short_round_trips | number }}</td></tr>
+            <tr><td>Zero duration</td><td class="num">{{ a.zero_duration | number }}</td></tr>
+            <tr><td>Negative duration</td><td class="num">{{ a.negative_duration | number }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted small">Raw data as published, before PROCESS cleans it.</p>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="chart-grid">
+    {{ chart('raw_by_hour', charts, 'Trips by hour', 'New York time') }}
+    {{ chart('raw_by_weekday', charts, 'Trips by weekday') }}
+    {{ chart('raw_by_month', charts, 'Trips by month') }}
+    {{ chart('raw_by_bike_type', charts, 'Trips by bike type') }}
+    {{ chart('raw_by_user_type', charts, 'Trips by rider type') }}
+  </div>
+
+  {% if raw.stations_key %}
+  <div class="stations-block" id="stations" data-url="/runs/{{ run.id }}/analyze-raw/stations">
+    <div class="card-head">
+      <h3>Stations <span class="muted small" data-role="station-count">{% if raw.total_stations is not none %}{{ raw.total_stations | number }} station ids{% endif %}</span></h3>
+      <div class="segmented" role="group" aria-label="Sort stations by">
+        <button type="button" class="btn btn-small" data-sort="departures" aria-pressed="true">By departures</button>
+        <button type="button" class="btn btn-small" data-sort="arrivals" aria-pressed="false">By arrivals</button>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table class="table compact">
+        <thead><tr><th scope="col">#</th><th scope="col">Station</th><th scope="col">Where</th><th scope="col" class="num">Departures</th><th scope="col" class="num">Arrivals</th></tr></thead>
+        <tbody data-role="rows"><tr><td colspan="5" class="empty">Loading stations…</td></tr></tbody>
+      </table>
+    </div>
+    <button type="button" class="btn btn-small" data-role="show-all" hidden>Show all</button>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{# ------------------------------------------------------------------ PROCESS #}
+{% if process %}
+<section class="card step-section" id="step-process" aria-labelledby="process-title">
+  <h2 id="process-title"><span class="step-no">3</span> Process</h2>
+  <dl class="stat-row">
+    <div class="stat"><dt>Station-hour rows</dt><dd>{{ process.rows | number }}</dd></div>
+    <div class="stat"><dt>Stations</dt><dd>{{ process.stations | number }}</dd></div>
+    <div class="stat"><dt>First hour</dt><dd>{{ time(process.period_start) }}</dd></div>
+    <div class="stat"><dt>Last hour</dt><dd>{{ time(process.period_end) }}</dd></div>
+  </dl>
+  <div class="grid-2">
+    <div>
+      <h3>Dropped trip rows</h3>
+      {% if process.dropped_rows %}
+      {% set max_dropped = process.dropped_rows.values() | max %}
+      <div class="table-scroll">
+        <table class="table compact">
+          <thead><tr><th scope="col">Reason</th><th scope="col" class="num">Rows</th><th scope="col" class="bar-col"><span class="visually-hidden">Share</span></th></tr></thead>
+          <tbody>
+          {% for reason, count in process.dropped_rows | dictsort(by='value', reverse=True) %}
+            <tr><td>{{ reason | humanize }}</td><td class="num">{{ count | number }}</td>
+                <td class="bar-col"><span class="hbar" style="--w: {{ (100 * count / max_dropped) if max_dropped else 0 }}%"></span></td></tr>
+          {% endfor %}
+          <tr class="total"><td>Total</td><td class="num">{{ dropped_total | number }}</td><td></td></tr>
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="muted">Not recorded.</p>{% endif %}
+      {% if process.weather_excluded_station_hours is not none %}
+      <p class="small">Station-hours removed for missing weather: <b>{{ process.weather_excluded_station_hours | number }}</b></p>
+      {% endif %}
+    </div>
+    <div>
+      <h3>Dataset</h3>
+      <dl class="kv-list">
+        {{ kv('Loaded months', (process.loaded_months | map('month_label') | join(', ')) if process.loaded_months else '—') }}
+        {{ kv('Weather point', ('%.4f, %.4f' | format(process.weather_latitude, process.weather_longitude)) if process.weather_latitude is not none else '—') }}
+        {{ kv('Departure buffer', (process.departure_buffer_hours ~ ' h cut off at the end of the window') if process.departure_buffer_hours is not none else '—') }}
+        {{ kv('Features', (process.feature_columns | join(', ')) if process.feature_columns else '—') }}
+        {{ kv('Targets', (process.target_columns | join(', ')) if process.target_columns else '—') }}
+        {{ kv('Station activity', process.station_activity_assumption | humanize) }}
+        {{ kv('Coverage policy', process.coverage_policy | humanize) }}
+        {{ kv('Holidays', process.holiday_calendar | humanize) }}
+      </dl>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{# ------------------------------------------------------------------ ANALYZE_FEATURES #}
+{% if features %}
+<section class="card step-section" id="step-analyze_features" aria-labelledby="features-title">
+  <h2 id="features-title"><span class="step-no">4</span> Analyze features</h2>
+  <dl class="stat-row">
+    <div class="stat"><dt>Station-hour rows</dt><dd>{{ features.dataset_rows | number }}</dd></div>
+    <div class="stat"><dt>Features</dt><dd>{{ features.feature_columns | length if features.feature_columns else '—' }}</dd></div>
+    {% for share in zero_shares %}
+    <div class="stat"><dt>Hours with no {{ share.target }}</dt><dd>{{ share.zero_fraction | percent(1) }}</dd></div>
+    {% endfor %}
+  </dl>
+  <p class="muted small">Mean trips per station and hour across the whole dataset. These profiles are what the model learns from the calendar features.</p>
+  <div class="chart-grid">
+    {{ chart('feat_hour', charts, 'Daily profile', 'mean departures and arrivals by hour, New York time') }}
+    {{ chart('feat_weekday', charts, 'Weekly profile', 'by weekday') }}
+    {{ chart('feat_month', charts, 'Seasonality', 'by month') }}
+    {{ chart('feat_weekend', charts, 'Weekday vs weekend') }}
+    {{ chart('feat_holiday', charts, 'Regular day vs holiday') }}
+  </div>
+  <div class="chart-grid one">
+    {{ chart('feat_station', charts, 'Top 15 stations', 'by mean departures per hour', tall=True) }}
+  </div>
+
+  {% if 'feat_targets' in charts %}
+  <h3>Targets</h3>
+  <div class="chart-grid one">
+    {{ chart('feat_targets', charts, 'Trips per station-hour', 'most hours have no trips') }}
+  </div>
+  {% endif %}
+
+  {% if weather_columns %}
+  <h3>Weather</h3>
+  <div class="chart-grid">
+    {% for column in weather_columns %}
+      {{ chart('feat_hist_' ~ column, charts, column | humanize) }}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if correlations %}
+  <h3>Correlations</h3>
+  <p class="muted small">Pearson coefficients, strongest first. A weak correlation does not mean no effect: the hourly profile, for example, is strongly non-linear.</p>
+  <div class="table-scroll corr-scroll">
+    <table class="table compact corr-table">
+      <thead><tr><th scope="col">Columns</th><th scope="col" class="num">r</th><th scope="col" class="corr-col"><span class="visually-hidden">Strength</span></th></tr></thead>
+      <tbody>
+      {% for c in correlations %}
+        <tr class="{{ 'target-row' if c.involves_target else '' }}">
+          <td><code>{{ c.left }}</code> × <code>{{ c.right }}</code></td>
+          <td class="num">{{ '%+.2f' | format(c.coefficient) if c.coefficient is not none else '—' }}</td>
+          <td class="corr-col">{% if c.coefficient is not none %}<span class="corr-bar {{ 'neg' if c.coefficient < 0 else 'pos' }}" style="--w: {{ (c.coefficient | abs) * 50 }}%"></span>{% else %}<span class="muted tiny">constant column</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{# ------------------------------------------------------------------ TRAIN #}
+{% if train %}
+<section class="card step-section" id="step-train" aria-labelledby="train-title">
+  <h2 id="train-title"><span class="step-no">5</span> Train</h2>
+  <p class="lead">Metrics come from models that did not see the validation period (the last {{ train.validation_weeks or '—' }} week{{ '' if train.validation_weeks == 1 else 's' }}). The served models are then refitted on all data.</p>
+
+  {% if metric_rows %}
+  <div class="table-scroll">
+    <table class="table">
+      <thead>
+        <tr><th scope="col">Target</th>
+            <th scope="col" class="num">MAE model</th><th scope="col" class="num">MAE baseline</th><th scope="col" class="num">Better by</th>
+            <th scope="col" class="num">RMSE model</th><th scope="col" class="num">RMSE baseline</th><th scope="col" class="num">Better by</th>
+            <th scope="col" class="num">Train MAE</th></tr>
+      </thead>
+      <tbody>
+      {% for m in metric_rows %}
+        <tr>
+          <th scope="row">{{ m.target | humanize }}</th>
+          <td class="num">{{ m.model_mae | number(3) }}</td><td class="num">{{ m.baseline_mae | number(3) }}</td>
+          <td class="num">{% if m.mae_improvement is not none %}<span class="delta {{ 'good' if m.mae_improvement > 0 else 'bad' }}">{{ m.mae_improvement | percent(1) }}</span>{% else %}—{% endif %}</td>
+          <td class="num">{{ m.model_rmse | number(3) }}</td><td class="num">{{ m.baseline_rmse | number(3) }}</td>
+          <td class="num">{% if m.rmse_improvement is not none %}<span class="delta {{ 'good' if m.rmse_improvement > 0 else 'bad' }}">{{ m.rmse_improvement | percent(1) }}</span>{% else %}—{% endif %}</td>
+          <td class="num">{{ m.train_mae | number(3) }}</td>
+        </tr>
+      {% endfor %}
+      {% if train.net_flow_mae %}
+        <tr class="total">
+          <th scope="row">Net flow <span class="muted small">(arrivals − departures)</span></th>
+          <td class="num">{{ train.net_flow_mae.get('model') | number(3) }}</td><td class="num">{{ train.net_flow_mae.get('baseline') | number(3) }}</td>
+          <td class="num">{% if net_flow_improvement is not none %}<span class="delta {{ 'good' if net_flow_improvement > 0 else 'bad' }}">{{ net_flow_improvement | percent(1) }}</span>{% else %}—{% endif %}</td>
+          <td colspan="4" class="muted small">MAE only</td>
+        </tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small">Errors are in trips per station-hour. "Better by" is how much lower the model error is than the baseline error.</p>
+  {% endif %}
+
+  <div class="grid-2">
+    <div>
+      <h3>Evaluation split</h3>
+      {% set sp = train.split %}
+      <dl class="kv-list">
+        {{ kv('Training', (time(sp.train_start) ~ ' – ' ~ time(sp.train_end) ~ ' · ' ~ (sp.train_rows | number) ~ ' rows') | safe if sp else '—') }}
+        {{ kv('Validation', (time(sp.validation_start) ~ ' – ' ~ time(sp.validation_end) ~ ' · ' ~ (sp.validation_rows | number) ~ ' rows') | safe if sp else '—') }}
+        {{ kv('Validation weeks', train.validation_weeks if train.validation_weeks is not none else '—') }}
+        {{ kv('Baseline', train.baseline or '—') }}
+      </dl>
+    </div>
+    <div>
+      <h3>Models</h3>
+      <dl class="kv-list">
+        {{ kv('Model type', train.model_type or '—') }}
+        {% if train.params and train.params.get('scikit_learn_version') %}{{ kv('scikit-learn', train.params.get('scikit_learn_version')) }}{% endif %}
+      </dl>
+      {% for e in estimators %}
+      <h4>{{ e.target | humanize }} <span class="muted small">{{ e.estimator or '' }}</span></h4>
+      <ul class="params">{% for name, value in e.params %}<li><code>{{ name }}</code> {{ value }}</li>{% endfor %}</ul>
+      {% endfor %}
+      {% set model_files = files_by_step.get('TRAIN', []) %}
+      {% if model_files %}
+      <div class="downloads">
+        {% for file in model_files %}
+          {% if file.available %}<a class="btn btn-small" href="{{ file.url }}" download>Download {{ file.name }}</a>
+          {% else %}<span class="btn btn-small" aria-disabled="true">{{ file.name }} unavailable</span>{% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<script type="application/json" id="chart-data">{{ charts | tojson }}</script>
+{% endblock %}
+{% block scripts %}
+  {% if charts %}
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
+          integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous"></script>
+  {% endif %}
+  <script src="/static/format.js?v={{ asset_version }}"></script>
+  <script src="/static/run_detail.js?v={{ asset_version }}"></script>
+{% endblock %}

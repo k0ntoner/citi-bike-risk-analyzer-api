@@ -5,6 +5,18 @@ import os
 # GBFS discovery feed (real-time station status) for Citi Bike NYC.
 GBFS_URL = os.environ.get("BIKEFLOW_GBFS_URL", "https://gbfs.lyft.com/gbfs/1.1/bkn/gbfs.json")
 
+# GBFS feeds read by the risk forecast: station names, coordinates and capacity, and
+# the live number of bikes and docks. They cover all of NYC; our stations are the ones
+# whose short_name has a NETWORK_STATION_PREFIXES prefix.
+GBFS_STATION_INFORMATION_URL = os.environ.get(
+    "BIKEFLOW_GBFS_STATION_INFORMATION_URL",
+    "https://gbfs.citibikenyc.com/gbfs/2.3/en/station_information.json",
+)
+GBFS_STATION_STATUS_URL = os.environ.get(
+    "BIKEFLOW_GBFS_STATION_STATUS_URL",
+    "https://gbfs.citibikenyc.com/gbfs/2.3/en/station_status.json",
+)
+
 # Bucket with monthly trip history files.
 TRIPDATA_URL = os.environ.get("BIKEFLOW_TRIPDATA_URL", "https://s3.amazonaws.com/tripdata")
 
@@ -37,6 +49,22 @@ PROCESS_DEPARTURE_BUFFER_HOURS = int(os.environ.get("BIKEFLOW_PROCESS_DEPARTURE_
 # TRAIN validates the models on this many latest weeks of the dataset; the
 # earlier hours are the training period. The returned models are then refitted on all hours.
 TRAIN_VALIDATION_WEEKS = int(os.environ.get("BIKEFLOW_TRAIN_VALIDATION_WEEKS", "4"))
+
+# How far ahead GET /risk predicts station state, in minutes, unless ?minutes= is given.
+PREDICTION_HORIZON_MINUTES = int(os.environ.get("BIKEFLOW_PREDICTION_HORIZON_MINUTES", "60"))
+
+# Weather what-if mode: GET /risk accepts temperature_c, precipitation_mm and wind_speed_ms
+# instead of the weather forecast, and the map shows sliders for them. Off by default.
+WHAT_IF_ENABLED = os.environ.get("BIKEFLOW_WHAT_IF_ENABLED", "true").lower() == "true"
+
+# Automatic pipeline runs: crontab expression (minute hour day month weekday) read in
+# SCHEDULE_TIMEZONE. By default 03:00 on the 5th of every month, after the monthly
+# trip file is expected to be published.
+SCHEDULE_CRON = os.environ.get("BIKEFLOW_SCHEDULE_CRON", "0 3 5 * *")
+SCHEDULE_TIMEZONE = os.environ.get("BIKEFLOW_SCHEDULE_TIMEZONE", "America/New_York")
+
+# Start the scheduler with the app. It runs in every worker process: serve with one worker.
+SCHEDULER_ENABLED = os.environ.get("BIKEFLOW_SCHEDULER_ENABLED", "true").lower() == "true"
 
 # Folder with all local files of the pipeline (git-ignored); runs live in {DATA_ROOT}/runs/.
 DATA_ROOT = os.environ.get("BIKEFLOW_DATA_ROOT", "data")

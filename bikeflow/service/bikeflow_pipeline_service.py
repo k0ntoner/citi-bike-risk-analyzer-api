@@ -3,7 +3,7 @@
 import dataclasses
 import logging
 from collections.abc import Callable
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -15,6 +15,7 @@ from bikeflow.contracts.analyze_raw import AnalyzeRawInput
 from bikeflow.contracts.ingest import IngestInput
 from bikeflow.contracts.process import ProcessInput
 from bikeflow.contracts.raw_trips import read_raw_trips_csv
+from bikeflow.contracts.train import TrainInput
 from bikeflow.service.dto import (
     AnalyzeRawStepDto,
     IngestedFileDto,
@@ -40,6 +41,12 @@ log = logging.getLogger(__name__)
 _TRIP_TIMEZONE = ZoneInfo("America/New_York")
 _STATIONS_FILE = "stations.csv"
 _DATASET_FILE = "dataset.parquet"
+_MODEL_FILE = "{target}.joblib"
+# What the calendar-profile baseline of TRAIN predicts; stored instead of its tables.
+_TRAIN_BASELINE = (
+    "mean by station_id × weekday × hour over the train period, "
+    "falling back to station × hour, hour, overall mean"
+)
 
 
 def _now() -> datetime:
@@ -61,6 +68,16 @@ def _months_to_utc(months: tuple[date, ...]) -> tuple[pd.Timestamp, pd.Timestamp
     start = pd.Timestamp(months[0]).tz_localize(_TRIP_TIMEZONE)
     end = (pd.Timestamp(months[-1]) + pd.DateOffset(months=1)).tz_localize(_TRIP_TIMEZONE)
     return start.tz_convert("UTC"), end.tz_convert("UTC")
+
+
+def _validation_start(timestamps: pd.Series, weeks: int) -> datetime:
+    """First hour of the validation period: the last ``weeks`` weeks of the dataset.
+
+    The last hour of the dataset covers [last, last + 1 h), so the period starts
+    ``weeks`` weeks before its end. Timezone-aware UTC, as TRAIN requires.
+    """
+    end = timestamps.max() + pd.Timedelta(hours=1)
+    return (end - timedelta(weeks=weeks)).to_pydatetime()
 
 
 class BikeFlowPipelineService:
@@ -111,7 +128,7 @@ class BikeFlowPipelineService:
             StepType.ANALYZE_RAW: self._handle_analyze_raw_step,
             StepType.PROCESS: self._handle_process_step,
             StepType.ANALYZE_FEATURES: self._handle_analyze_features_step,
-            StepType.TRAIN: self._handle_not_wired_step,
+            StepType.TRAIN: self._handle_train_step,
         }
 
     def run(self, trigger: Trigger) -> PipelineRunDto:
@@ -387,7 +404,50 @@ class BikeFlowPipelineService:
             correlations=result.correlations,
         )
 
-    def _handle_not_wired_step(self, run: PipelineRunDto) -> PipelineRunDto:
-        """Placeholder for steps whose input from earlier steps is not wired yet."""
-        raise NotImplementedError("This step is not wired into the pipeline yet")
+    def _handle_train_step(self, run: PipelineRunDto) -> PipelineRunDto:
+        """TRAIN: fit the departure and arrival models on the dataset of PROCESS.
 
+        Reads the dataset from the Parquet file of PROCESS (it is not kept in
+        memory between steps). The models are validated on the last
+        ``TRAIN_VALIDATION_WEEKS`` weeks against the calendar baseline and then
+        refitted on the whole dataset. Each model goes to
+        ``{data_root}/runs/<run>/steps/train/<target>.joblib``; only the keys
+        and the evaluation summary are stored.
+        """
+        process = next(s for s in run.steps if isinstance(s, ProcessStepDto))
+        dataset = pd.read_parquet(self._data_root / process.dataset_key)
+        weeks = config.TRAIN_VALIDATION_WEEKS
+        result = self._train_service.train(TrainInput(
+            dataset=dataset,
+            feature_columns=process.feature_columns,
+            target_columns=process.target_columns,
+            validation_start=_validation_start(dataset["timestamp"], weeks),
+        ))
+
+        folder = step_dir(run_dir(run.id, run.created_at), StepType.TRAIN)
+        store = LocalDatasetStore(self._data_root / folder)
+        model_keys = {}
+        for target, model in result.model.items():
+            name = _MODEL_FILE.format(target=target)
+            with store.open_write(name) as f:
+                f.write(model)
+            model_keys[target] = f"{folder}/{name}"
+
+        log.info(
+            "Run %s: trained on %d rows, validated on %d rows from %s; MAE model vs baseline %s",
+            run.id, result.split.train_rows, result.split.validation_rows, result.split.validation_start,
+            {t: (round(m["model_mae"], 3), round(m["baseline_mae"], 3)) for t, m in result.metrics.items()},
+        )
+        return self._with_step(
+            run, StepType.TRAIN,
+            model_keys=model_keys,
+            model_type=result.model_type,
+            params=result.params,
+            feature_columns=result.feature_columns,
+            target_columns=result.target_columns,
+            split=result.split,
+            metrics=result.metrics,
+            net_flow_mae=result.net_flow_mae,
+            validation_weeks=weeks,
+            baseline=_TRAIN_BASELINE,
+        )

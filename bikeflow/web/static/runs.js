@@ -1,6 +1,23 @@
-/* Run history: the "Start pipeline" button (POST /runs). */
+/* Run history: clickable rows and the "Start pipeline" button (POST /runs). */
 (function () {
   "use strict";
+
+  // A click anywhere on a row opens the run, like its #id link; Cmd/Ctrl-click
+  // or the middle button opens it in a new tab. Links, buttons and text being
+  // selected keep their own behaviour. Keyboard users use the #id link.
+  function openRow(event) {
+    var row = event.target.closest("tr.run-row");
+    if (!row || event.target.closest("a, button, input, select, label")) return;
+    if (event.type === "click" && String(window.getSelection())) return;
+    if (event.type === "auxclick" && event.button !== 1) return;
+    if (event.type === "auxclick" || event.metaKey || event.ctrlKey) {
+      window.open(row.dataset.href, "_blank", "noopener");
+    } else {
+      window.location.href = row.dataset.href;
+    }
+  }
+  document.addEventListener("click", openRow);
+  document.addEventListener("auxclick", openRow);
 
   var button = document.getElementById("start-run");
   var message = document.getElementById("start-message");

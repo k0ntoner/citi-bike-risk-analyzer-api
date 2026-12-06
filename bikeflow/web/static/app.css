@@ -218,6 +218,7 @@ label { font-size: 0.86rem; color: var(--muted); }
 .table th, .table td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table thead th { font-size: 0.78rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; background: var(--surface-2); }
 .table tbody tr:hover { background: var(--surface-2); }
+.table tbody tr.run-row { cursor: pointer; }
 .table.compact th, .table.compact td { padding: 6px 8px; }
 .table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .table tr.total td, .table tr.total th { font-weight: 600; border-top: 2px solid var(--border); }

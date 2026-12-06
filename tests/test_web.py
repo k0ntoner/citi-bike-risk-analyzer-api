@@ -205,6 +205,7 @@ def test_runs_page_lists_runs_with_schedule(client, run_service):
     assert response.status_code == 200
     html = response.text
     assert 'href="/ui/runs/42"' in html and 'href="/ui/runs/9"' in html
+    assert 'class="run-row" data-href="/ui/runs/42"' in html  # the whole row opens the run
     assert "status-completed" in html and "status-failed" in html
     assert "1 min 34 s" in html  # duration of run 42
     assert 'title="boom boom' in html  # full error in the tooltip

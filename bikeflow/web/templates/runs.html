@@ -60,7 +60,7 @@
         </thead>
         <tbody>
         {% for run in result.items %}
-          <tr>
+          <tr class="run-row" data-href="/ui/runs/{{ run.id }}">
             <td><a class="run-link" href="/ui/runs/{{ run.id }}">#{{ run.id }}</a></td>
             <td>{{ status_badge(run.status) }}</td>
             <td>{{ trigger_labels.get(run.trigger, run.trigger) }}</td>

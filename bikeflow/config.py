@@ -54,7 +54,8 @@ TRAIN_VALIDATION_WEEKS = int(os.environ.get("BIKEFLOW_TRAIN_VALIDATION_WEEKS", "
 PREDICTION_HORIZON_MINUTES = int(os.environ.get("BIKEFLOW_PREDICTION_HORIZON_MINUTES", "60"))
 
 # Weather what-if mode: GET /risk accepts temperature_c, precipitation_mm and wind_speed_ms
-# instead of the weather forecast, and the map shows sliders for them. Off by default.
+# instead of the weather forecast, and the map shows sliders for them. On by default;
+# set BIKEFLOW_WHAT_IF_ENABLED=false to hide it.
 WHAT_IF_ENABLED = os.environ.get("BIKEFLOW_WHAT_IF_ENABLED", "true").lower() == "true"
 
 # Automatic pipeline runs: crontab expression (minute hour day month weekday) read in

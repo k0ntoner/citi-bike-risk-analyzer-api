@@ -46,7 +46,7 @@ takes the weather as data, so a what-if mode can pass weather of its own.
 
 ## What-if weather
 
-Behind `BIKEFLOW_WHAT_IF_ENABLED` (default `false`; `create_app(what_if_enabled=...)`).
+Behind `BIKEFLOW_WHAT_IF_ENABLED` (default `true`, set `false` to hide it; `create_app(what_if_enabled=...)`).
 `GET /risk?temperature_c=2&precipitation_mm=8&wind_speed_ms=10` replaces the
 forecast weather with these **constant values for every hour of the horizon**;
 the weather forecast is not called. The station state is still the live GBFS

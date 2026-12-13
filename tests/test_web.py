@@ -165,8 +165,10 @@ def test_map_page_has_risk_filter_buttons(client):
     assert 'id="filter-status"' in html
 
 
-def test_map_page_has_no_what_if_when_disabled(client):
-    html = client.get("/").text
+def test_map_page_has_no_what_if_when_disabled(run_service, finished_run):
+    app = create_app(migrate=False, scheduler_enabled=False, what_if_enabled=False)
+    with TestClient(app) as client:
+        html = client.get("/").text
 
     assert 'data-what-if-enabled="false"' in html
     assert 'id="what-if' not in html and "What if" not in html

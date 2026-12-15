@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Not found{% endblock %}
+{% block content %}
+<section class="card empty-state">
+  <p class="big-code" aria-hidden="true">404</p>
+  <h1>Not found</h1>
+  <p>{{ message }}</p>
+  <p><a class="btn btn-primary" href="/ui/runs">Back to runs</a></p>
+</section>
+{% endblock %}

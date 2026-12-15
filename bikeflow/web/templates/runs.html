@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, step_strip, time %}
+{% block title %}Runs{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Pipeline runs</h1>
+    <p class="muted">Ingest → Analyze raw → Process → Analyze features → Train. The latest completed run serves the risk map.</p>
+  </div>
+  <div class="page-actions">
+    <button type="button" class="btn btn-primary" id="start-run">
+      <svg viewBox="0 0 20 20" aria-hidden="true" class="icon"><path d="M6 4l10 6-10 6z"/></svg>
+      Start pipeline
+    </button>
+  </div>
+</div>
+<div id="start-message" class="alert" role="alert" hidden></div>
+{% if auto_refresh %}
+<p class="notice"><span class="pulse" aria-hidden="true"></span> A run is in progress: this page refreshes every {{ auto_refresh }} s.</p>
+{% endif %}
+
+<div class="grid-2-1">
+  <section class="card" aria-labelledby="history-title">
+    <div class="card-head">
+      <h2 id="history-title">History <span class="muted small">{{ result.total | number }} run{{ '' if result.total == 1 else 's' }}</span></h2>
+      <form class="filters" method="get" action="/ui/runs">
+        <label>Status
+          <select name="status">
+            <option value="">All</option>
+            {% for s in statuses %}<option value="{{ s.value }}" {% if filters.status == s.value %}selected{% endif %}>{{ s.value | humanize }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Trigger
+          <select name="trigger">
+            <option value="">All</option>
+            {% for t in triggers %}<option value="{{ t.value }}" {% if filters.trigger == t.value %}selected{% endif %}>{{ trigger_labels[t] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Per page
+          <select name="size">
+            {% for n in page_sizes %}<option value="{{ n }}" {% if n == result.size %}selected{% endif %}>{{ n }}</option>{% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="btn">Apply</button>
+        {% if filters.status or filters.trigger %}<a class="btn btn-ghost" href="/ui/runs?size={{ result.size }}">Reset</a>{% endif %}
+      </form>
+    </div>
+    <div class="table-scroll">
+      <table class="table runs-table">
+        <thead>
+          <tr>
+            <th scope="col">Run</th>
+            <th scope="col">Status</th>
+            <th scope="col">Trigger</th>
+            <th scope="col">Created</th>
+            <th scope="col" class="num">Duration</th>
+            <th scope="col">Steps</th>
+            <th scope="col">Failure</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for run in result.items %}
+          <tr class="run-row" data-href="/ui/runs/{{ run.id }}">
+            <td><a class="run-link" href="/ui/runs/{{ run.id }}">#{{ run.id }}</a></td>
+            <td>{{ status_badge(run.status) }}</td>
+            <td>{{ trigger_labels.get(run.trigger, run.trigger) }}</td>
+            <td class="nowrap">{{ time(run.created_at) }}</td>
+            <td class="num nowrap">{{ run.duration_seconds | duration }}</td>
+            <td>{{ step_strip(run.steps) }}</td>
+            <td class="failure">
+              {% if run.failed_step %}
+                <b>{{ step_labels.get(run.failed_step, run.failed_step) }}</b>
+                {% if run.error_message %}<span class="truncate" title="{{ run.error_message }}">{{ run.error_message }}</span>{% endif %}
+              {% else %}<span class="muted">—</span>{% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="empty">
+            {% if result.total %}No runs on this page.{% elif filters.status or filters.trigger %}No runs match these filters.{% else %}No runs yet: start the pipeline to train the first models.{% endif %}
+          </td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <nav class="pagination" aria-label="Pages">
+      {% if prev_url %}<a class="btn" href="{{ prev_url }}" rel="prev">← Previous</a>{% else %}<span class="btn" aria-disabled="true">← Previous</span>{% endif %}
+      <span class="muted">Page {{ result.page }} of {{ total_pages }}</span>
+      {% if next_url %}<a class="btn" href="{{ next_url }}" rel="next">Next →</a>{% else %}<span class="btn" aria-disabled="true">Next →</span>{% endif %}
+    </nav>
+  </section>
+
+  <aside class="card" aria-labelledby="schedule-title">
+    <h2 id="schedule-title">Schedule</h2>
+    <dl class="kv-list">
+      <div class="kv"><dt>Automatic runs</dt><dd>{% if schedule.enabled %}<span class="badge status-completed">Enabled</span>{% else %}<span class="badge status-skipped">Disabled</span>{% endif %}</dd></div>
+      <div class="kv"><dt>Cron</dt><dd><code>{{ schedule.cron }}</code></dd></div>
+      <div class="kv"><dt>Time zone</dt><dd>{{ schedule.timezone }}</dd></div>
+      <div class="kv"><dt>Next run</dt><dd>{% if schedule.next_run_time %}{{ time(schedule.next_run_time) }}{% else %}<span class="muted">not scheduled in this process</span>{% endif %}</dd></div>
+    </dl>
+    <p class="muted small">Trips are published monthly, so the pipeline retrains once a month. Only one run executes at a time.</p>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+  <script src="/static/format.js?v={{ asset_version }}"></script>
+  <script src="/static/runs.js?v={{ asset_version }}"></script>
+{% endblock %}

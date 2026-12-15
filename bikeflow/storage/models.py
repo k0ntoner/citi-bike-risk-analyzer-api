@@ -128,6 +128,10 @@ class PipelineRun(Base):
         return f"PipelineRun(id={self.id}, status={self.status}, trigger={self.trigger})"
 
 
+# Run history lists the newest runs first; see migration V0002.
+Index("idx_pipeline_run_created_at", PipelineRun.created_at.desc())
+
+
 class PipelineStep(Base):
     """One step of a run, with its result stored as JSON.
 

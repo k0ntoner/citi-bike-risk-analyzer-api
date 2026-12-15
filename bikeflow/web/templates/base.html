@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {% if auto_refresh %}<meta http-equiv="refresh" content="{{ auto_refresh }}">{% endif %}
+  <title>{% block title %}BikeFlow{% endblock %} · BikeFlow</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='9' cy='21' r='6' fill='none' stroke='%232563eb' stroke-width='3'/%3E%3Ccircle cx='23' cy='21' r='6' fill='none' stroke='%232563eb' stroke-width='3'/%3E%3Cpath d='M9 21l6-10h6l2 10' fill='none' stroke='%232563eb' stroke-width='3'/%3E%3C/svg%3E">
+  {% block head %}{% endblock %}
+  <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="BikeFlow home">
+      <svg class="brand-logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="21" r="6"/><circle cx="23" cy="21" r="6"/><path d="M9 21l6-10h6l2 10"/></svg>
+      <span>BikeFlow</span>
+      <span class="brand-sub">Jersey City · Hoboken</span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="/" {% if active_nav == 'map' %}aria-current="page"{% endif %}>Map</a>
+      <a href="/ui/runs" {% if active_nav == 'runs' %}aria-current="page"{% endif %}>Runs</a>
+      <a href="/docs">API docs</a>
+    </nav>
+  </header>
+  <main id="main" class="{% block main_class %}page{% endblock %}">
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

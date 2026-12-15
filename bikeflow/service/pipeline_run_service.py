@@ -2,9 +2,9 @@
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from bikeflow.service.dto import PipelineRunDto
-from bikeflow.service.mapper import apply_run, run_to_dto
-from bikeflow.storage.models import PipelineRun, PipelineStep, StepType, Trigger
+from bikeflow.service.dto import PipelineRunDto, RunPageDto
+from bikeflow.service.mapper import apply_run, run_to_dto, run_to_summary_dto
+from bikeflow.storage.models import PipelineRun, PipelineStep, RunStatus, StepType, Trigger
 from bikeflow.storage.repositories import PipelineRunRepository
 
 
@@ -31,6 +31,47 @@ class PipelineRunService:
         with self._session_factory.begin() as session:
             run = PipelineRunRepository(session).find_by_id(run_id)
             return run_to_dto(run) if run else None
+
+    def find_latest_completed(self) -> PipelineRunDto | None:
+        """Return the most recently completed run with its steps, or None if there is none.
+
+        Its TRAIN models are the ones the risk forecast uses.
+        """
+        with self._session_factory.begin() as session:
+            run = PipelineRunRepository(session).find_latest_completed()
+            return run_to_dto(run) if run else None
+
+    def find_page(
+        self, page: int = 1, size: int = 20, status: RunStatus | None = None, trigger: Trigger | None = None,
+    ) -> RunPageDto:
+        """Return one page of the run history, newest run first, without step results.
+
+        Args:
+            page: Page number, from 1.
+            size: Maximum runs per page.
+            status: Only runs with this status; all if None.
+            trigger: Only runs started this way; all if None.
+
+        Raises:
+            ValueError: ``page`` or ``size`` is below 1.
+        """
+        if page < 1 or size < 1:
+            raise ValueError("page and size must be at least 1")
+        statuses = None if status is None else [status]
+        with self._session_factory.begin() as session:
+            repository = PipelineRunRepository(session)
+            runs = repository.find_summaries(statuses, trigger, offset=(page - 1) * size, limit=size)
+            return RunPageDto(
+                items=tuple(run_to_summary_dto(run) for run in runs),
+                total=repository.count(statuses, trigger),
+                page=page,
+                size=size,
+            )
+
+    def find_active(self) -> list[PipelineRunDto]:
+        """Return the runs that have not finished (CREATED or RUNNING), oldest first, with their steps."""
+        with self._session_factory.begin() as session:
+            return [run_to_dto(run) for run in PipelineRunRepository(session).find_active()]
 
     def create(self, trigger: Trigger, window_months: int) -> PipelineRunDto:
         """Create a new run with one PENDING step of every type and save it.

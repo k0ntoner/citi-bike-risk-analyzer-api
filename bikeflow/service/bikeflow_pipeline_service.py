@@ -2,6 +2,7 @@
 
 import dataclasses
 import logging
+import threading
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -47,6 +48,18 @@ _TRAIN_BASELINE = (
     "mean by station_id × weekday × hour over the train period, "
     "falling back to station × hour, hour, overall mean"
 )
+
+
+# Error stored on the step a run was executing when the process stopped.
+INTERRUPTED_ERROR = "interrupted: the service stopped while the run was active"
+
+
+class RunAlreadyActiveError(RuntimeError):
+    """Raised when a run is started while another one is CREATED or RUNNING."""
+
+    def __init__(self, active_run_id: int) -> None:
+        super().__init__(f"Pipeline run {active_run_id} is still active; wait until it finishes")
+        self.active_run_id = active_run_id
 
 
 def _now() -> datetime:
@@ -119,6 +132,9 @@ class BikeFlowPipelineService:
         # Raw trips of the runs being executed, by run id: read once from the
         # INGEST files and shared by ANALYZE_RAW and PROCESS. Dropped when the run ends.
         self._raw_trips: dict[int, pd.DataFrame] = {}
+        # Makes "no active run? then create one" atomic within the process, so
+        # two near-simultaneous starts (HTTP and scheduler) cannot both pass.
+        self._start_lock = threading.Lock()
         # Handler of each step type; the execution order comes from StepType.order.
         # Every handler takes the current run and returns it with its step's
         # result filled in. It builds the step input (from the configuration and
@@ -132,14 +148,35 @@ class BikeFlowPipelineService:
         }
 
     def run(self, trigger: Trigger) -> PipelineRunDto:
-        """Create a run and execute it right away; returns the finished run."""
-        return self.execute(self.create_run(trigger))
+        """Start a run and execute it right away; returns the finished run.
+
+        Raises:
+            RunAlreadyActiveError: Another run has not finished yet.
+        """
+        return self.execute(self.start_run(trigger))
+
+    def start_run(self, trigger: Trigger) -> PipelineRunDto:
+        """Create a run like ``create_run``, but only if no other run is active.
+
+        Only one run may execute at a time: a run needs a lot of memory, and
+        runs share the INGEST cache files. The check and the creation hold a
+        lock, so it is safe against parallel calls within this process; the
+        service must run as a single process (one uvicorn worker).
+
+        Raises:
+            RunAlreadyActiveError: A run is CREATED or RUNNING.
+        """
+        with self._start_lock:
+            active = self._pipeline_service.find_active()
+            if active:
+                raise RunAlreadyActiveError(active[0].id)
+            return self.create_run(trigger)
 
     def create_run(self, trigger: Trigger) -> PipelineRunDto:
-        """Create a run with all steps PENDING, without executing it.
+        """Create a run with all steps PENDING, without executing it or checking for active runs.
 
         Lets a caller return the run id at once and execute it later, e.g. in
-        the background of an HTTP request.
+        the background of an HTTP request. Callers should use ``start_run``.
         """
         run = self._pipeline_service.create(
                 trigger=trigger,
@@ -181,6 +218,32 @@ class BikeFlowPipelineService:
 
         log.info("Run %s completed", run.id)
         return self._update(run, status=RunStatus.COMPLETED, completed_at=_now())
+
+    def recover_interrupted_runs(self) -> list[int]:
+        """Mark runs left CREATED or RUNNING by a stopped process as FAILED; return their ids.
+
+        Called on startup, before any run can start: an active run at that
+        moment can only belong to a process that is gone, and would block new
+        runs forever. The step that was RUNNING becomes FAILED with
+        ``INTERRUPTED_ERROR``; if none was running (the run never started), the
+        first PENDING step gets that error instead, so the history shows why
+        the run failed. The other PENDING steps are SKIPPED.
+        """
+        recovered = []
+        for run in self._pipeline_service.find_active():
+            steps = sorted(run.steps, key=lambda s: s.order)
+            failing = next((s for s in steps if s.status == StepStatus.RUNNING), None) or next(
+                (s for s in steps if s.status == StepStatus.PENDING), None,
+            )
+            if failing is not None:
+                run = self._with_step(
+                    run, failing.step_type,
+                    status=StepStatus.FAILED, completed_at=_now(), error_message=INTERRUPTED_ERROR,
+                )
+            self._fail(run)
+            log.warning("Run %s was %s when the service stopped; marked FAILED", run.id, run.status)
+            recovered.append(run.id)
+        return recovered
 
     def _fail(self, run: PipelineRunDto) -> PipelineRunDto:
         """Mark the remaining PENDING steps SKIPPED and the run FAILED."""

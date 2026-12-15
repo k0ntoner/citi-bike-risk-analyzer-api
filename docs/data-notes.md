@@ -10,7 +10,7 @@ know, with the month it was observed in and the numbers.
 |---|---|---|
 | Trip history | Monthly Jersey City + Hoboken trips | `TRIPDATA_URL`, files matching `TRIPDATA_FILE_REGEX` (`JC-YYYYMM-citibike-tripdata.csv.zip`) |
 | Inflow from New York | Trips that start in New York City and end at our stations | Same bucket, files matching `INFLOW_FILE_REGEX` (`YYYYMM-citibike-tripdata.zip`, ~1 GB); INGEST keeps only these trips, see [Inflow from New York](#inflow-from-new-york) |
-| GBFS | Live station state and station info | `GBFS_URL` (`station_status`, `station_information`) |
+| GBFS | Live station state and station info | `GBFS_STATION_INFORMATION_URL`, `GBFS_STATION_STATUS_URL` (GBFS 2.3, all of NYC); see [GBFS live feed](#gbfs-live-feed-2026-12) |
 | Weather | Hourly temperature, precipitation, wind | Open-Meteo: archive API for training, forecast API for prediction |
 
 ## Raw trip schema
@@ -208,6 +208,32 @@ findings).
 - Every station a New York trip ends at is also a start station in our files, and
   every start station in our files has the `JC`/`HB` prefix: the prefix is a
   reliable test of "our station".
+
+### GBFS live feed (2026-12)
+
+Checked on 2026-12-06 against `station_information.json` and
+`station_status.json` of `gbfs.citibikenyc.com/gbfs/2.3/en/` (`ttl` 60 s).
+
+- The feeds cover all of New York City: 2 520 stations. Ours are the ones whose
+  `short_name` starts with `JC` or `HB`: 109 stations.
+- The trip-data station id (`JC072`, `HB201`) is the GBFS **`short_name`**, not
+  `station_id`; `station_id` is a long number (`2116885590974001526`) used only
+  to join the two feeds.
+- 108 of the 109 are in the training dataset (114 stations, 2025-11 … 2026-10).
+  The new one, JC141 (Port Liberte Ferry Terminal), is not installed: capacity 0,
+  all flags 0, `last_reported` 86 400 (a placeholder, 1970-01-02).
+- 6 trained stations are no longer in GBFS: HB106, HB410, HB508, JC104, JC125,
+  JC148. The risk forecast does not show them.
+- Besides JC141, 2 stations (HB305, HB506) were installed but neither renting nor
+  returning; the forecast lists such stations as `inactive`, without a prediction.
+- Flags (`is_installed`, `is_renting`, `is_returning`) are 0/1 integers.
+  `num_bikes_available` includes e-bikes: it equals the sum of
+  `vehicle_types_available` (types 1 and 2) at all 109 stations.
+- `num_bikes_available + num_docks_available` is below `capacity` at 90 of 109
+  stations (never above): disabled bikes and docks are counted separately (87
+  stations had some). The forecast uses bikes + docks, not capacity, as the
+  upper bound.
+- At 05:30 on a Sunday 5 stations were empty and 5 full.
 
 ## Open questions
 

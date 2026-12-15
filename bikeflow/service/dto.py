@@ -286,3 +286,235 @@ class PipelineRunDto(_Dto):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     steps: list[AnyStepDto] = []
+
+
+class StepSummaryDto(_Dto):
+    """One step of a run in the run history: state and timing, without its result.
+
+    Attributes:
+        step_type: Which pipeline step this is.
+        status: Step state.
+        started_at: When the step began.
+        completed_at: When the step finished, successfully or not.
+        duration_seconds: ``completed_at - started_at``; None until the step finishes.
+    """
+
+    step_type: StepType
+    status: StepStatus
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    duration_seconds: float | None = None
+
+
+class RunSummaryDto(_Dto):
+    """One run in the run history: state and timing of the run and its steps.
+
+    Carries no step results; get them with ``GET /runs/{id}``.
+
+    Attributes:
+        id: Run id.
+        status: Overall state of the run.
+        trigger: Whether the run was started manually or by the scheduler.
+        window_months: Requested length of the trip data window, in months.
+        created_at: When the run was created.
+        started_at: When the first step began.
+        completed_at: When the run finished, successfully or not.
+        duration_seconds: ``completed_at - started_at``; None until the run finishes.
+        failed_step: The step that failed; None unless the run failed in a step.
+        error_message: Why that step failed.
+        steps: Steps in execution order.
+    """
+
+    id: int
+    status: RunStatus
+    trigger: Trigger
+    window_months: int
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    duration_seconds: float | None = None
+    failed_step: StepType | None = None
+    error_message: str | None = None
+    steps: tuple[StepSummaryDto, ...] = ()
+
+
+class RunPageDto(_Dto):
+    """One page of the run history, newest run first.
+
+    Attributes:
+        items: Runs of this page; empty past the last page.
+        total: Runs matching the filters, on all pages.
+        page: Page number, from 1.
+        size: Maximum runs per page.
+    """
+
+    items: tuple[RunSummaryDto, ...]
+    total: int
+    page: int
+    size: int
+
+
+class RunFileDto(_Dto):
+    """A file a run produced, downloadable with ``GET /runs/{id}/files/{name}``.
+
+    Only files whose keys are recorded in the run's steps are listed.
+
+    Attributes:
+        name: File name, unique within the run; identifies the file in the URL.
+        step_type: Step that produced the file.
+        description: What the file holds.
+        media_type: MIME type the file is served with.
+        size: Size in bytes; None if the file is missing or is converted on download.
+        available: The file (or the file it is converted from) exists on disk.
+        converted_from: For a file converted on download, the name of the
+            stored file it is made from (``dataset.parquet`` for ``dataset.csv``).
+        url: Download path; filled in by the API.
+    """
+
+    name: str
+    step_type: StepType
+    description: str
+    media_type: str
+    size: int | None = None
+    available: bool
+    converted_from: str | None = None
+    url: str | None = None
+
+
+class ScheduleDto(_Dto):
+    """Schedule of the automatic pipeline runs.
+
+    Attributes:
+        enabled: Whether the scheduler runs in this process.
+        cron: Crontab expression of the runs.
+        timezone: Time zone the expression is read in.
+        next_run_time: When the next run starts; None if disabled.
+    """
+
+    enabled: bool
+    cron: str
+    timezone: str
+    next_run_time: datetime | None = None
+
+
+class StationStateDto(_Dto):
+    """Live state of one of our stations, from the GBFS feeds.
+
+    Attributes:
+        station_id: GBFS ``short_name``, the station id of the trip data (``JC072``).
+        name: Station name.
+        lat: Latitude.
+        lon: Longitude.
+        capacity: Number of docks; 0 for a station that is not installed.
+        bikes_available: Bikes that can be rented now (classic and e-bikes).
+        docks_available: Free docks a bike can be returned to now.
+        is_installed: The station is physically on the street.
+        is_renting: Bikes can be rented.
+        is_returning: Bikes can be returned.
+        last_reported: When the station last reported its state, UTC.
+    """
+
+    station_id: str
+    name: str
+    lat: float
+    lon: float
+    capacity: int = Field(ge=0)
+    bikes_available: int = Field(ge=0)
+    docks_available: int = Field(ge=0)
+    is_installed: bool
+    is_renting: bool
+    is_returning: bool
+    last_reported: datetime
+
+
+class HourWeatherDto(_Dto):
+    """Weather of one hour the risk forecast covers, as given to the models.
+
+    Attributes:
+        hour_start: Start of the UTC hour.
+        minutes: How many minutes of the forecast horizon fall into this hour.
+        temperature_c: Temperature at 2 m at the hour start, °C.
+        precipitation_mm: Precipitation during the hour, mm.
+        wind_speed_ms: Wind speed at 10 m at the hour start, m/s.
+    """
+
+    hour_start: datetime
+    minutes: float
+    temperature_c: float
+    precipitation_mm: float
+    wind_speed_ms: float
+
+
+RiskLevel = Literal["low", "medium", "high"]
+RiskDirection = Literal["empty", "full"]
+
+
+class StationRiskDto(_Dto):
+    """Predicted state of one station at the end of the horizon and its risk.
+
+    The prediction fields are None for an inactive station (not installed, or
+    not renting or not returning bikes): nothing is predicted for it.
+
+    Attributes:
+        station_id: Station id of the trip data, the GBFS ``short_name``.
+        name: Station name.
+        lat: Latitude.
+        lon: Longitude.
+        capacity: Number of docks.
+        bikes_available: Bikes available now.
+        docks_available: Free docks now.
+        last_reported: When the station last reported its state, UTC.
+        status: ``active``, or ``inactive`` when the station cannot be used now.
+        known_to_model: The station is in the training data; otherwise the
+            models predict for it like for an average station.
+        expected_departures: Expected bikes taken during the horizon.
+        expected_arrivals: Expected bikes returned during the horizon.
+        expected_bikes: Bikes now + arrivals − departures, within [0, bikes + docks].
+        p_empty: Probability of no bikes at the end of the horizon.
+        p_full: Probability of no free docks at the end of the horizon.
+        risk_level: ``low``, ``medium`` or ``high``, from the larger probability.
+        risk_direction: Which of the two is larger: ``empty`` or ``full``.
+    """
+
+    station_id: str
+    name: str
+    lat: float
+    lon: float
+    capacity: int
+    bikes_available: int
+    docks_available: int
+    last_reported: datetime
+    status: Literal["active", "inactive"]
+    known_to_model: bool
+    expected_departures: float | None = None
+    expected_arrivals: float | None = None
+    expected_bikes: float | None = None
+    p_empty: float | None = None
+    p_full: float | None = None
+    risk_level: RiskLevel | None = None
+    risk_direction: RiskDirection | None = None
+
+
+class RiskDto(_Dto):
+    """Empty/full risk of every station of our network for the next minutes.
+
+    Attributes:
+        generated_at: When the forecast was made (the start of the horizon), UTC.
+        horizon_minutes: Length of the horizon.
+        run_id: Pipeline run whose models made the forecast.
+        weather_latitude: Latitude of the single weather point used for all stations.
+        weather_longitude: Longitude of the weather point.
+        weather: Weather of each hour the horizon overlaps, the current hour first.
+        stations: Every station of our network in GBFS, sorted by id.
+        what_if: The weather is a hypothetical one given by the user (the same
+            values for every hour), not the forecast; station state is still live.
+    """
+
+    generated_at: datetime
+    horizon_minutes: int
+    run_id: int
+    weather_latitude: float
+    weather_longitude: float
+    weather: tuple[HourWeatherDto, ...]
+    stations: tuple[StationRiskDto, ...]
+    what_if: bool = False

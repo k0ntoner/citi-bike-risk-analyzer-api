@@ -91,3 +91,24 @@ def test_delete_removes_run_with_steps(service, engine):
     with engine.connect() as connection:
         assert connection.execute(text("SELECT count(*) FROM pipeline_step")).scalar() == 0
     assert service.delete(run.id) is False
+
+
+def test_find_latest_completed_returns_the_last_completed_run(service):
+    assert service.find_latest_completed() is None
+
+    def finish(run, status, day):
+        return service.update(run.model_copy(update={
+            "status": status,
+            "completed_at": datetime(2026, 11, day, tzinfo=timezone.utc),
+        }))
+
+    older = finish(service.create(Trigger.MANUAL, window_months=12), RunStatus.COMPLETED, 10)
+    latest = finish(service.create(Trigger.SCHEDULER, window_months=12), RunStatus.COMPLETED, 18)
+    finish(service.create(Trigger.MANUAL, window_months=12), RunStatus.FAILED, 20)
+    service.create(Trigger.MANUAL, window_months=12)  # still CREATED
+
+    found = service.find_latest_completed()
+
+    assert older.id < latest.id
+    assert found == latest
+    assert [s.step_type for s in found.steps] == list(StepType)  # steps are loaded
